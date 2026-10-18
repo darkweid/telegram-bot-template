@@ -15,6 +15,9 @@ PURPOSE_MAX_LENGTH = 64
 # is three quarters of it.
 IMAGE_MEDIA_TYPES = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
 MAX_IMAGE_BYTES = 5 * 1024 * 1024 * 3 // 4
+# The reasoning effort both providers take; the configuration sets one per
+# tier.
+type Effort = Literal["low", "medium", "high"]
 # The narrower of the two APIs' rules for a tool name.
 _TOOL_NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 
@@ -130,13 +133,15 @@ class LLMRequest:
 
     `purpose` names the caller in llm_usage and in the call's log line: a
     domain constant such as NOTE_SUMMARY_PURPOSE, never text a user typed.
-    `model` None takes the configured model of `tier`; a model named here is
-    the primary vendor's id and is dropped on a fallback. `temperature` None
-    sends none; claude-sonnet-5-5 and claude-haiku-5-5 reject any value but
-    their default. `cache_system` asks the provider to cache the system prompt
-    (and, on Anthropic, the history), which pays off only for a long prompt
-    reused within minutes. `effort` None leaves the model's own default.
-    A model may answer with several tool calls at once.
+    `model` None takes the configured model of `tier` (MEDIUM by default); a
+    model named here is the primary vendor's id and is dropped on a fallback.
+    `temperature` None sends none; claude-sonnet-5-5 and claude-haiku-5-5
+    reject any value but their default. `cache_system` asks the provider to
+    cache the system prompt (and, on Anthropic, the history), which pays off
+    only for a long prompt reused within minutes. `effort` None takes the
+    configured effort of `tier`, and the model's own default when the tier has
+    none; an effort named here replaces it. A model may answer with several
+    tool calls at once.
     """
 
     purpose: str
@@ -148,8 +153,8 @@ class LLMRequest:
     cache_system: bool = False
     tools: Sequence[LLMTool] = ()
     tool_choice: Literal["auto", "none"] = "auto"
-    tier: ModelTier = ModelTier.STRONG
-    effort: Literal["low", "medium", "high"] | None = None
+    tier: ModelTier = ModelTier.MEDIUM
+    effort: Effort | None = None
 
     def __post_init__(self) -> None:
         # Checked here rather than by the provider: a malformed request is a bug

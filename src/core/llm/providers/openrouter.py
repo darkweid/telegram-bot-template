@@ -4,6 +4,7 @@ from decimal import Decimal
 from functools import partial
 import json
 import time
+from types import MappingProxyType
 from typing import cast
 
 import httpx2
@@ -44,6 +45,7 @@ from src.core.llm.types import (
     UNKNOWN_TOOL_NAME,
     AnswerBlock,
     ContentBlock,
+    Effort,
     ImageBlock,
     LLMMessage,
     LLMRequest,
@@ -78,7 +80,9 @@ class OpenRouterLLMClient:
     carry several calls. The cost comes from OpenRouter's
     `usage.cost`, so no price table is needed here.
 
-    The model is the request's own or the configured one of its tier.
+    The model is the request's own or the configured one of its tier, and the
+    effort the request's own or the one `efforts` holds for its tier; a tier
+    missing there sends none.
     """
 
     def __init__(
@@ -86,6 +90,7 @@ class OpenRouterLLMClient:
         *,
         api_key: str,
         models: Mapping[ModelTier, str],
+        efforts: Mapping[ModelTier, Effort] = MappingProxyType({}),
         app_url: str,
         app_title: str,
         timeout_seconds: float,
@@ -101,6 +106,7 @@ class OpenRouterLLMClient:
             http_client=http_client,
         )
         self._models = models
+        self._efforts = efforts
 
     async def aclose(self) -> None:
         await self._client.close()
@@ -154,7 +160,10 @@ class OpenRouterLLMClient:
                 response_format=response_format,
                 tools=_tools(request),
                 tool_choice=_tool_choice(request),
-                extra_body=_extra_body(request, structured=structured),
+                extra_body=_extra_body(
+                    request.effort or self._efforts.get(request.tier),
+                    structured=structured,
+                ),
             )
         )
         latency_ms = int((time.perf_counter() - started) * 1000)
@@ -399,14 +408,14 @@ def _tool_choice(request: LLMRequest) -> ChatCompletionToolChoiceOptionParam | O
     return request.tool_choice if request.tools else omit
 
 
-def _extra_body(request: LLMRequest, *, structured: bool) -> dict[str, object] | None:
+def _extra_body(effort: Effort | None, *, structured: bool) -> dict[str, object] | None:
     body: dict[str, object] = {}
     if structured:
         # Without require_parameters OpenRouter may route to a provider that
         # ignores response_format and answers free text.
         body["provider"] = {"require_parameters": True}
-    if request.effort is not None:
-        body["reasoning"] = {"effort": request.effort}
+    if effort is not None:
+        body["reasoning"] = {"effort": effort}
     return body or None
 
 

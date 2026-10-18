@@ -152,11 +152,16 @@ The layer itself is described in [the LLM guide](llm.md).
 | Key | Default | What it does |
 |---|---|---|
 | `LLM_PROVIDER` | empty | `anthropic` or `openrouter`. Empty leaves the layer off: every LLM feature answers "not available". |
-| `LLM_MODEL` | `claude-sonnet-5-5` | Model of the primary provider. Anthropic ids as they are, OpenRouter ids as `<vendor>/<model>`; a wrong shape is refused. |
+| `LLM_MODEL` | `claude-sonnet-5-5` | Model of `ModelTier.MEDIUM`, the default tier, on the primary provider; also the model of a fast or strong tier left empty. Anthropic ids as they are, OpenRouter ids as `<vendor>/<model>`; a wrong shape is refused. |
 | `LLM_MODEL_FAST` | empty | Model of requests marked `ModelTier.FAST`, same provider and id shape as `LLM_MODEL`; empty means `LLM_MODEL`. Only for very simple calls: a short classification or parse with no tools and nothing stored. `.env.example` sets `claude-haiku-5-5`. |
+| `LLM_MODEL_STRONG` | empty | Model of requests marked `ModelTier.STRONG`, same provider and id shape as `LLM_MODEL`; empty means `LLM_MODEL`. For rare work where knowledge matters more than price. `.env.example` sets `claude-opus-5-5`. |
 | `LLM_FALLBACK_PROVIDER` | empty | The other provider, tried when the primary is unavailable, times out or is rate limited. The same provider twice, or a fallback without a primary, is refused. |
 | `LLM_FALLBACK_MODEL` | empty | Model of the fallback provider; required with it. |
 | `LLM_FALLBACK_MODEL_FAST` | empty | The fallback's model for `ModelTier.FAST`, very simple calls only; empty means `LLM_FALLBACK_MODEL`. |
+| `LLM_FALLBACK_MODEL_STRONG` | empty | The fallback's model for `ModelTier.STRONG`; empty means `LLM_FALLBACK_MODEL`. |
+| `LLM_EFFORT_FAST` | empty | Reasoning effort of `ModelTier.FAST` requests on either provider: `low`, `medium` or `high`, lowercase; any other value stops startup. Empty leaves the model's own default; a request's own `effort` replaces it. Set it only for a tier whose model takes effort: a model that rejects it fails every call of the tier, and the calls go to the fallback. |
+| `LLM_EFFORT_MEDIUM` | empty | The same for `ModelTier.MEDIUM`, the default tier, with the same caution as `LLM_EFFORT_FAST`. |
+| `LLM_EFFORT_STRONG` | empty | The same for `ModelTier.STRONG`, with the same caution as `LLM_EFFORT_FAST`. |
 | `ANTHROPIC_API_KEY` | empty | Required when Anthropic is the primary or the fallback. |
 | `OPENROUTER_API_KEY` | empty | Required when OpenRouter is the primary or the fallback, or when `TRANSCRIBE_MODEL` is set. |
 | `OPENROUTER_APP_URL` | empty | Public URL OpenRouter credits the calls to (`HTTP-Referer`); printable ASCII, blank sends nothing. |

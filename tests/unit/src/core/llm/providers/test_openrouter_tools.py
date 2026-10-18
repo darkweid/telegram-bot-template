@@ -1,4 +1,5 @@
 import base64
+from collections.abc import Mapping
 from decimal import Decimal
 import json
 from typing import Any
@@ -10,6 +11,7 @@ from src.core.llm.enums import LLMProviderName, ModelTier
 from src.core.llm.errors import LLMOutputError, LLMUnavailable
 from src.core.llm.providers.openrouter import OpenRouterLLMClient
 from src.core.llm.types import (
+    Effort,
     ImageBlock,
     LLMMessage,
     LLMRequest,
@@ -23,7 +25,7 @@ from tests.helpers.llm_bodies import openrouter_completion, openrouter_tool_call
 from tests.helpers.llm_server import ScriptedLLMServer
 
 MODELS = {
-    ModelTier.STRONG: "anthropic/claude-sonnet-5.5",
+    ModelTier.MEDIUM: "anthropic/claude-sonnet-5.5",
     ModelTier.FAST: "anthropic/claude-haiku-5.5",
 }
 REASONING: list[JsonValue] = [
@@ -51,10 +53,13 @@ def server() -> ScriptedLLMServer:
     return ScriptedLLMServer()
 
 
-def make_client(server: ScriptedLLMServer) -> OpenRouterLLMClient:
+def make_client(
+    server: ScriptedLLMServer, efforts: Mapping[ModelTier, Effort] | None = None
+) -> OpenRouterLLMClient:
     return OpenRouterLLMClient(
         api_key="sk-or-not-real",
         models=MODELS,
+        efforts=efforts or {},
         app_url="",
         app_title="",
         timeout_seconds=7.0,
@@ -393,6 +398,38 @@ async def test_effort_on_a_plain_call_sends_no_provider_key(
     body = server.bodies()[0]
     assert body["reasoning"] == {"effort": "high"}
     assert "provider" not in body
+
+
+async def test_the_tier_effort_is_sent(server: ScriptedLLMServer) -> None:
+    """Effort is configured per tier, so a domain that names a tier gets the
+    effort of that kind of work without naming one itself."""
+    server.reply(openrouter_completion())
+
+    await make_client(server, {ModelTier.MEDIUM: "low"}).complete(request())
+
+    assert server.bodies()[0]["reasoning"] == {"effort": "low"}
+
+
+async def test_a_request_effort_wins_over_the_tier(server: ScriptedLLMServer) -> None:
+    """A request that names its effort is an explicit override, like a model
+    named in the request."""
+    server.reply(openrouter_completion())
+
+    await make_client(server, {ModelTier.MEDIUM: "low"}).complete(
+        request(effort="high")
+    )
+
+    assert server.bodies()[0]["reasoning"] == {"effort": "high"}
+
+
+async def test_a_tier_without_effort_sends_none(server: ScriptedLLMServer) -> None:
+    """A tier left unconfigured keeps the model's own default; the effort of
+    another tier must not leak into it."""
+    server.reply(openrouter_completion())
+
+    await make_client(server, {ModelTier.FAST: "low"}).complete(request())
+
+    assert "reasoning" not in server.bodies()[0]
 
 
 async def test_a_successful_tool_result_has_no_error_prefix(

@@ -55,6 +55,7 @@ from src.core.llm.speech.disabled import DisabledTranscriber
 from src.core.llm.speech.interface import Transcriber
 from src.core.llm.speech.openrouter import OpenRouterTranscriber
 from src.core.llm.speech.recording import RecordingTranscriber
+from src.core.llm.types import Effort
 from src.core.llm.usage.pricing import PricingTable
 from src.core.llm.usage.recording import LLMUsageRecorder, RecordingLLMClient
 from src.core.llm.usage.repository import LLMUsageRepository
@@ -344,15 +345,35 @@ def _required(value: str, key: str) -> str:
     return value
 
 
-def _tier_models(strong: str, fast: str) -> Mapping[ModelTier, str]:
-    # An empty fast model means the strong one: a bot that sets one model
-    # calls it for every tier.
-    return MappingProxyType({ModelTier.STRONG: strong, ModelTier.FAST: fast or strong})
+def _tier_models(medium: str, fast: str, strong: str) -> Mapping[ModelTier, str]:
+    # An empty fast or strong model means the medium one: a bot that sets one
+    # model calls it for every tier.
+    return MappingProxyType(
+        {
+            ModelTier.FAST: fast or medium,
+            ModelTier.MEDIUM: medium,
+            ModelTier.STRONG: strong or medium,
+        }
+    )
+
+
+def _tier_efforts(llm: LLMConfig) -> Mapping[ModelTier, Effort]:
+    # Only the tiers with an effort: a missing tier sends none and keeps the
+    # model's own default.
+    configured = {
+        ModelTier.FAST: llm.LLM_EFFORT_FAST,
+        ModelTier.MEDIUM: llm.LLM_EFFORT_MEDIUM,
+        ModelTier.STRONG: llm.LLM_EFFORT_STRONG,
+    }
+    return MappingProxyType(
+        {tier: effort for tier, effort in configured.items() if effort is not None}
+    )
 
 
 def _build_adapter(
     name: LLMProviderName,
     models: Mapping[ModelTier, str],
+    efforts: Mapping[ModelTier, Effort],
     llm: LLMConfig,
     pricing: PricingTable,
 ) -> AnthropicLLMClient | OpenRouterLLMClient:
@@ -363,6 +384,7 @@ def _build_adapter(
                     llm.ANTHROPIC_API_KEY.get_secret_value(), "ANTHROPIC_API_KEY"
                 ),
                 models=models,
+                efforts=efforts,
                 pricing=pricing,
                 timeout_seconds=llm.LLM_TIMEOUT_SECONDS,
                 max_retries=llm.LLM_MAX_RETRIES,
@@ -373,6 +395,7 @@ def _build_adapter(
                     llm.OPENROUTER_API_KEY.get_secret_value(), "OPENROUTER_API_KEY"
                 ),
                 models=models,
+                efforts=efforts,
                 app_url=llm.OPENROUTER_APP_URL,
                 app_title=llm.OPENROUTER_APP_TITLE,
                 timeout_seconds=llm.LLM_TIMEOUT_SECONDS,
@@ -385,12 +408,13 @@ def _build_adapter(
 def _recorded_adapter(
     name: LLMProviderName,
     models: Mapping[ModelTier, str],
+    efforts: Mapping[ModelTier, Effort],
     llm: LLMConfig,
     pricing: PricingTable,
     recorder: LLMUsageRecorder,
     adapters: AsyncExitStack,
 ) -> RecordingLLMClient:
-    adapter = _build_adapter(name, models, llm, pricing)
+    adapter = _build_adapter(name, models, efforts, llm, pricing)
     adapters.push_async_callback(adapter.aclose)
     return RecordingLLMClient(
         adapter,
@@ -432,10 +456,13 @@ class LLMProvider(Provider):
             return
         # Every adapter built is closed on the way out, the primary included
         # when the fallback cannot be built.
+        # One effort per tier for both providers: effort belongs to the work.
+        efforts = _tier_efforts(llm)
         async with AsyncExitStack() as adapters:
             primary = _recorded_adapter(
                 llm.LLM_PROVIDER,
-                _tier_models(llm.LLM_MODEL, llm.LLM_MODEL_FAST),
+                _tier_models(llm.LLM_MODEL, llm.LLM_MODEL_FAST, llm.LLM_MODEL_STRONG),
+                efforts,
                 llm,
                 pricing,
                 recorder,
@@ -449,7 +476,9 @@ class LLMProvider(Provider):
                 _tier_models(
                     _required(llm.LLM_FALLBACK_MODEL, "LLM_FALLBACK_MODEL"),
                     llm.LLM_FALLBACK_MODEL_FAST,
+                    llm.LLM_FALLBACK_MODEL_STRONG,
                 ),
+                efforts,
                 llm,
                 pricing,
                 recorder,

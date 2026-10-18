@@ -26,7 +26,12 @@ from tests.helpers.logs import captured_logs
 SECRET_PROMPT = "my diary entry about the surgery"
 MODEL = "claude-sonnet-5-5"
 FAST_MODEL = "claude-haiku-5-5"
-MODELS = {ModelTier.STRONG: MODEL, ModelTier.FAST: FAST_MODEL}
+STRONG_MODEL = "claude-opus-5-5"
+MODELS = {
+    ModelTier.MEDIUM: MODEL,
+    ModelTier.FAST: FAST_MODEL,
+    ModelTier.STRONG: STRONG_MODEL,
+}
 
 
 class Summary(BaseModel):
@@ -127,9 +132,9 @@ async def test_complete_sends_the_conversation_and_prices_the_usage(
     assert response.usage.output_tokens == 200
     assert response.usage.cache_read_tokens == 3000
     assert response.usage.cache_write_tokens == 400
-    # claude-sonnet-5-5 at $2 / $10 / $2.50 / $0.20 per MTok:
-    # 1000*2 + 200*10 + 400*2.5 + 3000*0.2 = 5600 per million tokens.
-    assert response.usage.cost_usd == Decimal("0.0056")
+    # claude-sonnet-5-5 at $2 / $10 / $2.50 / $0.10 per MTok:
+    # 1000*2 + 200*10 + 400*2.5 + 3000*0.1 = 5300 per million tokens.
+    assert response.usage.cost_usd == Decimal("0.0053")
     await client.aclose()
 
 
@@ -212,7 +217,7 @@ async def test_structured_asks_for_json_matching_the_model(
     assert set(output_format["schema"]["required"]) == {"title", "points"}
     assert "tool_choice" not in body
     assert result.output == Summary(title="Week", points=["a", "b"])
-    assert result.response.usage.cost_usd == Decimal("0.0056")
+    assert result.response.usage.cost_usd == Decimal("0.0053")
     await client.aclose()
 
 
@@ -236,7 +241,7 @@ async def test_structured_repairs_an_invalid_answer_once(
     assert repair["messages"][2]["role"] == "user"
     assert "at least one point" in repair["messages"][2]["content"]
     assert result.response.usage.output_tokens == 400
-    assert result.response.usage.cost_usd == Decimal("0.0112")
+    assert result.response.usage.cost_usd == Decimal("0.0106")
     [line] = [record.getMessage() for record in records]
     assert "at least one point" not in line
     await client.aclose()
@@ -257,12 +262,12 @@ async def test_structured_gives_up_after_one_repair(server: ScriptedLLMServer) -
     [line] = [record.getMessage() for record in records]
     assert "outcome=LLMOutputError" in line
     assert "output_tokens=400" in line
-    assert "cost_usd=0.0112" in line
+    assert "cost_usd=0.0106" in line
     assert raised.value.provider is LLMProviderName.ANTHROPIC
     assert "not json" not in str(raised.value)
     assert raised.value.usage is not None
     assert raised.value.usage.output_tokens == 400
-    assert raised.value.usage.cost_usd == Decimal("0.0112")
+    assert raised.value.usage.cost_usd == Decimal("0.0106")
     await client.aclose()
 
 
@@ -279,7 +284,7 @@ async def test_structured_does_not_repair_a_truncated_answer(
 
     assert len(server.requests) == 1
     assert raised.value.usage is not None
-    assert raised.value.usage.cost_usd == Decimal("0.0056")
+    assert raised.value.usage.cost_usd == Decimal("0.0053")
     await client.aclose()
 
 
@@ -315,13 +320,13 @@ async def test_a_refusal_is_logged_with_what_it_cost(
             await client.complete(request())
 
     assert raised.value.usage is not None
-    assert raised.value.usage.cost_usd == Decimal("0.0056")
+    assert raised.value.usage.cost_usd == Decimal("0.0053")
     [record] = records
     line = record.getMessage()
     assert "outcome=LLMRefused" in line
     assert "input_tokens=1000" in line
     assert "output_tokens=200" in line
-    assert "cost_usd=0.0056" in line
+    assert "cost_usd=0.0053" in line
     await client.aclose()
 
 
@@ -418,7 +423,7 @@ async def test_one_log_line_without_content(server: ScriptedLLMServer) -> None:
         "output_tokens=200",
         "cache_read_tokens=3000",
         "cache_write_tokens=400",
-        "cost_usd=0.0056",
+        "cost_usd=0.0053",
         "latency_ms=",
     ):
         assert part in line
@@ -523,18 +528,22 @@ async def test_aclose_closes_the_http_client(server: ScriptedLLMServer) -> None:
     assert http_client.is_closed
 
 
-async def test_a_fast_request_calls_and_prices_the_fast_model(
-    server: ScriptedLLMServer,
+@pytest.mark.parametrize(
+    ("tier", "model"),
+    [(ModelTier.FAST, FAST_MODEL), (ModelTier.STRONG, STRONG_MODEL)],
+)
+async def test_a_tier_request_calls_and_prices_the_tier_model(
+    server: ScriptedLLMServer, tier: ModelTier, model: str
 ) -> None:
-    """A fast call billed at the strong model's rate would overstate the
-    spend tenfold."""
-    server.reply(message(model=FAST_MODEL))
+    """A fast call billed at the default model's rate would overstate the
+    spend tenfold, a strong one would understate it."""
+    server.reply(message(model=model))
     client = make_client(server)
 
-    response = await client.complete(request(tier=ModelTier.FAST))
+    response = await client.complete(request(tier=tier))
 
-    assert server.bodies()[0]["model"] == FAST_MODEL
-    assert response.usage.cost_usd == PricingTable().cost(FAST_MODEL, response.usage)
+    assert server.bodies()[0]["model"] == model
+    assert response.usage.cost_usd == PricingTable().cost(model, response.usage)
 
 
 def _refuse_to_build(*args: object, **kwargs: object) -> NoReturn:

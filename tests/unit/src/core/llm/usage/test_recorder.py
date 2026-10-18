@@ -211,7 +211,7 @@ async def test_no_prompt_or_answer_text_reaches_the_row() -> None:
         LLMUsageRecorder(sessions, LLMUsageRepository()),
         provider=LLMProviderName.ANTHROPIC,
         models={
-            ModelTier.STRONG: "claude-sonnet-5-5",
+            ModelTier.MEDIUM: "claude-sonnet-5-5",
             ModelTier.FAST: "claude-haiku-5-5",
         },
         log_content=False,

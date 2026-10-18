@@ -20,8 +20,22 @@ def test_every_kind_of_token_is_billed_at_its_own_rate() -> None:
         cache_write_tokens=MILLION,
     )
 
-    # 2.00 + 10.00 + 0.20 + 2.50
-    assert PricingTable().cost("claude-sonnet-5-5", usage) == Decimal("14.70000000")
+    # 2.00 + 10.00 + 0.10 + 2.50
+    assert PricingTable().cost("claude-sonnet-5-5", usage) == Decimal("14.60000000")
+
+
+def test_the_strong_model_is_priced() -> None:
+    """The strong tier ships as claude-opus-5-5; without a price its calls,
+    the most expensive ones, would show nothing spent in /stats."""
+    usage = LLMUsage(
+        input_tokens=MILLION,
+        output_tokens=MILLION,
+        cache_read_tokens=MILLION,
+        cache_write_tokens=MILLION,
+    )
+
+    # 4.00 + 20.00 + 0.20 + 5.00
+    assert PricingTable().cost("claude-opus-5-5", usage) == Decimal("29.20000000")
 
 
 def test_the_smallest_charge_is_not_rounded_away() -> None:
@@ -72,7 +86,7 @@ def test_an_override_adds_a_model_and_keeps_the_others() -> None:
     """A new model must be priceable without losing the built-in ones."""
     table = PricingTable(
         {
-            "claude-opus-5-5": ModelPrice(
+            "vendor-model-x": ModelPrice(
                 input_per_mtok=Decimal("4"),
                 output_per_mtok=Decimal("20"),
                 cache_write_per_mtok=Decimal("5"),
@@ -81,7 +95,8 @@ def test_an_override_adds_a_model_and_keeps_the_others() -> None:
         }
     )
 
-    assert table.cost("claude-opus-5-5", LLMUsage(MILLION, 0)) == Decimal("4.00000000")
+    assert "vendor-model-x" not in PRICES
+    assert table.cost("vendor-model-x", LLMUsage(MILLION, 0)) == Decimal("4.00000000")
     assert table.cost("claude-haiku-5-5", LLMUsage(MILLION, 0)) == Decimal("0.10000000")
 
 

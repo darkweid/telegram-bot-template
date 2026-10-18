@@ -40,6 +40,34 @@ def test_an_empty_provider_in_env_means_off(monkeypatch: pytest.MonkeyPatch) -> 
     assert _llm().LLM_PROVIDER is None
 
 
+def test_an_empty_effort_key_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`LLM_EFFORT_MEDIUM=` in .env leaves the model's own default; read as an
+    invalid effort it would stop the bot instead."""
+    for key in ("LLM_EFFORT_FAST", "LLM_EFFORT_MEDIUM", "LLM_EFFORT_STRONG"):
+        monkeypatch.setenv(key, "")
+
+    config = _llm()
+
+    assert config.LLM_EFFORT_FAST is None
+    assert config.LLM_EFFORT_MEDIUM is None
+    assert config.LLM_EFFORT_STRONG is None
+
+
+def test_an_effort_key_takes_a_known_effort(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_EFFORT_STRONG", "high")
+
+    assert _llm().LLM_EFFORT_STRONG == "high"
+
+
+def test_an_uppercase_effort_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The providers take the lowercase names only; a value they would refuse
+    stops startup by its key instead of failing every call of the tier."""
+    monkeypatch.setenv("LLM_EFFORT_MEDIUM", "LOW")
+
+    with pytest.raises(ValidationError, match="LLM_EFFORT_MEDIUM"):
+        _llm()
+
+
 def test_the_test_env_keeps_llm_off(settings: Config) -> None:
     """A test that reached a real provider would spend money and depend on
     the network."""
@@ -359,8 +387,8 @@ def test_the_documented_override_example_parses(tmp_path: Path) -> None:
 
     overrides = LLMConfig(_env_file=env_file).LLM_PRICING_OVERRIDES
 
-    assert set(overrides) == {"claude-opus-5-5"}
-    assert isinstance(overrides["claude-opus-5-5"], ModelPrice)
+    assert set(overrides) == {"vendor-model-x"}
+    assert isinstance(overrides["vendor-model-x"], ModelPrice)
 
 
 def test_every_shipped_anthropic_model_has_a_price() -> None:
@@ -368,7 +396,9 @@ def test_every_shipped_anthropic_model_has_a_price() -> None:
     shows nothing spent; the defaults a new bot starts with, and the models
     .env.example shows, must be priced."""
     shown = re.findall(
-        r"^(?:# )?LLM_(?:FALLBACK_)?MODEL(?:_FAST)?=(.+)$", ENV_EXAMPLE, re.MULTILINE
+        r"^(?:# )?LLM_(?:FALLBACK_)?MODEL(?:_FAST|_STRONG)?=(.+)$",
+        ENV_EXAMPLE,
+        re.MULTILINE,
     )
     # OpenRouter ids are "<vendor>/<model>" (LLMConfig enforces it), so an id
     # without a vendor is an Anthropic one.
@@ -377,6 +407,7 @@ def test_every_shipped_anthropic_model_has_a_price() -> None:
         for model in [
             LLMConfig.model_fields["LLM_MODEL"].default,
             LLMConfig.model_fields["LLM_MODEL_FAST"].default,
+            LLMConfig.model_fields["LLM_MODEL_STRONG"].default,
             *shown,
         ]
         if model and "/" not in model
@@ -386,15 +417,17 @@ def test_every_shipped_anthropic_model_has_a_price() -> None:
     assert anthropic_models <= set(PRICES)
 
 
-def test_an_empty_fast_model_is_allowed() -> None:
-    """A bot with one model leaves the fast tier empty and gets the strong one."""
+def test_empty_fast_and_strong_models_are_allowed() -> None:
+    """A bot with one model leaves both tiers empty and gets LLM_MODEL."""
     config = LLMConfig(
         _env_file=None,
         LLM_PROVIDER="anthropic",
         ANTHROPIC_API_KEY="sk-ant-not-real",
         LLM_MODEL_FAST="",
+        LLM_MODEL_STRONG="",
     )
     assert config.LLM_MODEL_FAST == ""
+    assert config.LLM_MODEL_STRONG == ""
 
 
 @pytest.mark.parametrize(
@@ -420,28 +453,53 @@ def test_an_empty_fast_model_is_allowed() -> None:
             },
             "LLM_FALLBACK_MODEL_FAST",
         ),
+        (
+            {
+                "LLM_PROVIDER": "openrouter",
+                "OPENROUTER_API_KEY": "sk-or-not-real",
+                "LLM_MODEL": "vendor/model",
+                "LLM_MODEL_STRONG": "claude-opus-5-5",
+            },
+            "LLM_MODEL_STRONG",
+        ),
+        (
+            {
+                "LLM_PROVIDER": "anthropic",
+                "ANTHROPIC_API_KEY": "sk-ant-not-real",
+                "LLM_FALLBACK_PROVIDER": "openrouter",
+                "OPENROUTER_API_KEY": "sk-or-not-real",
+                "LLM_FALLBACK_MODEL": "vendor/model",
+                "LLM_FALLBACK_MODEL_STRONG": "claude-opus-5-5",
+            },
+            "LLM_FALLBACK_MODEL_STRONG",
+        ),
     ],
 )
-def test_a_fast_model_of_the_wrong_shape_is_refused_by_its_key(
+def test_a_tier_model_of_the_wrong_shape_is_refused_by_its_key(
     values: dict[str, str], key: str
 ) -> None:
-    """The example's Anthropic fast model left in place after switching to
-    OpenRouter would fail every fast call; startup names the key instead."""
+    """The example's Anthropic tier models left in place after switching to
+    OpenRouter would fail every call of that tier; startup names the key
+    instead."""
     with pytest.raises(ValidationError, match=key):
         LLMConfig(_env_file=None, **values)
 
 
-def test_a_fast_model_of_the_right_shape_is_accepted() -> None:
-    """The shape check must not refuse the pair .env.example ships."""
+def test_tier_models_of_the_right_shape_are_accepted() -> None:
+    """The shape check must not refuse the models .env.example ships."""
     config = LLMConfig(
         _env_file=None,
         LLM_PROVIDER="anthropic",
         ANTHROPIC_API_KEY="sk-ant-not-real",
         LLM_MODEL_FAST="claude-haiku-5-5",
+        LLM_MODEL_STRONG="claude-opus-5-5",
         LLM_FALLBACK_PROVIDER="openrouter",
         OPENROUTER_API_KEY="sk-or-not-real",
         LLM_FALLBACK_MODEL="vendor/model",
         LLM_FALLBACK_MODEL_FAST="vendor/model-lite",
+        LLM_FALLBACK_MODEL_STRONG="vendor/model-pro",
     )
     assert config.LLM_MODEL_FAST == "claude-haiku-5-5"
+    assert config.LLM_MODEL_STRONG == "claude-opus-5-5"
     assert config.LLM_FALLBACK_MODEL_FAST == "vendor/model-lite"
+    assert config.LLM_FALLBACK_MODEL_STRONG == "vendor/model-pro"

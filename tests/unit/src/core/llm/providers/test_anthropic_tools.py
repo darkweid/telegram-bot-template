@@ -1,4 +1,5 @@
 import base64
+from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any, get_args
 
@@ -10,6 +11,7 @@ from src.core.llm.errors import LLMOutputError, LLMUnavailable
 from src.core.llm.providers.anthropic import AnthropicLLMClient, ImageMediaType
 from src.core.llm.types import (
     IMAGE_MEDIA_TYPES,
+    Effort,
     ImageBlock,
     LLMMessage,
     LLMRequest,
@@ -29,7 +31,7 @@ from tests.helpers.llm_bodies import (
 )
 from tests.helpers.llm_server import ScriptedLLMServer
 
-MODELS = {ModelTier.STRONG: "claude-sonnet-5-5", ModelTier.FAST: "claude-haiku-5-5"}
+MODELS = {ModelTier.MEDIUM: "claude-sonnet-5-5", ModelTier.FAST: "claude-haiku-5-5"}
 
 
 class Lookup(BaseModel):
@@ -59,10 +61,13 @@ def server() -> ScriptedLLMServer:
     return ScriptedLLMServer()
 
 
-def make_client(server: ScriptedLLMServer) -> AnthropicLLMClient:
+def make_client(
+    server: ScriptedLLMServer, efforts: Mapping[ModelTier, Effort] | None = None
+) -> AnthropicLLMClient:
     return AnthropicLLMClient(
         api_key="sk-ant-not-real",
         models=MODELS,
+        efforts=efforts or {},
         pricing=PricingTable(),
         timeout_seconds=7.0,
         max_retries=0,
@@ -272,6 +277,38 @@ async def test_effort_alone_is_sent(server: ScriptedLLMServer) -> None:
     await make_client(server).complete(request(effort="medium"))
 
     assert server.bodies()[0]["output_config"] == {"effort": "medium"}
+
+
+async def test_the_tier_effort_is_sent(server: ScriptedLLMServer) -> None:
+    """Effort is configured per tier, so a domain that names a tier gets the
+    effort of that kind of work without naming one itself."""
+    server.reply(anthropic_message(anthropic_text("ok")))
+
+    await make_client(server, {ModelTier.MEDIUM: "low"}).complete(request())
+
+    assert server.bodies()[0]["output_config"] == {"effort": "low"}
+
+
+async def test_a_request_effort_wins_over_the_tier(server: ScriptedLLMServer) -> None:
+    """A request that names its effort is an explicit override, like a model
+    named in the request."""
+    server.reply(anthropic_message(anthropic_text("ok")))
+
+    await make_client(server, {ModelTier.MEDIUM: "low"}).complete(
+        request(effort="high")
+    )
+
+    assert server.bodies()[0]["output_config"] == {"effort": "high"}
+
+
+async def test_a_tier_without_effort_sends_none(server: ScriptedLLMServer) -> None:
+    """A tier left unconfigured keeps the model's own default; the effort of
+    another tier must not leak into it."""
+    server.reply(anthropic_message(anthropic_text("ok")))
+
+    await make_client(server, {ModelTier.FAST: "low"}).complete(request())
+
+    assert "output_config" not in server.bodies()[0]
 
 
 async def test_cache_system_also_caches_the_history(server: ScriptedLLMServer) -> None:

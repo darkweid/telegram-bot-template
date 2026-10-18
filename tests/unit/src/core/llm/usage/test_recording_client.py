@@ -48,7 +48,7 @@ def _client(
         recorder,
         provider=LLMProviderName.ANTHROPIC,
         models={
-            ModelTier.STRONG: "claude-sonnet-5-5",
+            ModelTier.MEDIUM: "claude-sonnet-5-5",
             ModelTier.FAST: "claude-haiku-5-5",
         },
         log_content=log_content,
