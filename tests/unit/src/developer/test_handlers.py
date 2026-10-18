@@ -293,3 +293,28 @@ async def test_reset_menu_records_a_chat_that_blocked_the_bot(
         "Chat 7 has blocked the bot; its menu is removed at a start after it "
         "unblocks."
     )
+
+
+async def test_reset_menu_says_when_a_blocked_chat_was_not_recorded(
+    settings: Config, i18n: I18n
+) -> None:
+    """Without the record no start will remove the menu, so the reply asks for
+    the command again instead of promising a cleanup."""
+    record = MenuRecord()
+    async with running_bot(_developer(settings), i18n, UseCases(), record) as running:
+        running.session.queue(
+            DeleteMyCommands,
+            TelegramForbiddenError(
+                method=DeleteMyCommands(),
+                message="Forbidden: bot was blocked by the user",
+            ),
+        )
+        # The delete goes to Telegram only, so the SADD is the next Redis call.
+        record.redis.fail_next_commands(1)
+        await running.feed(build_message_update("/reset_menu 7", user_id=DEVELOPER))
+        [reply] = running.session.sent(SendMessage)
+    assert await record.menus.known() == set()
+    assert reply.text == (
+        "Chat 7 has blocked the bot, and the record could not be saved; "
+        "run /reset_menu again after it unblocks."
+    )

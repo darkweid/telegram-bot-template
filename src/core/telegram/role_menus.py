@@ -35,6 +35,7 @@ class MenuReset(Enum):
     REMOVED = auto()
     RECORD_KEPT = auto()
     BLOCKED = auto()
+    BLOCKED_UNRECORDED = auto()
     GONE = auto()
 
 
@@ -60,11 +61,14 @@ class RoleMenuChats:
             return set()
         return {int(member) for member in members}
 
-    async def add(self, chat_id: int) -> None:
+    async def add(self, chat_id: int) -> bool:
+        """False when Redis was unavailable and nothing was recorded."""
         try:
             await self._redis.sadd(self._key, chat_id)
         except FAIL_OPEN_ERRORS as error:
             _warn_unavailable("add", error)
+            return False
+        return True
 
     async def discard(self, chat_id: int) -> bool:
         """False when Redis was unavailable and the record stays."""
@@ -138,9 +142,9 @@ async def reset_chat_menu(
         return MenuReset.MEMBER
     deletion = await remove_chat_menu(bot, chat_id)
     if deletion is MenuDeletion.BLOCKED:
-        await menus.add(chat_id)
+        recorded = await menus.add(chat_id)
         _log_kept(chat_id, "command")
-        return MenuReset.BLOCKED
+        return MenuReset.BLOCKED if recorded else MenuReset.BLOCKED_UNRECORDED
     forgotten = await menus.discard(chat_id)
     _log_removed(chat_id, "command", reached=deletion is MenuDeletion.REMOVED)
     if deletion is MenuDeletion.GONE:

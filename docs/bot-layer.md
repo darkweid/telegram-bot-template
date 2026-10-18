@@ -173,8 +173,9 @@ the menus are still set.
 `/reset_menu <chat id>` removes a chat's role menu by hand, for a menu the
 record does not know (one set before it existed). A chat that still holds a
 role keeps its menu, which the next start would set again anyway; a chat that
-blocked the bot is put on record for a start after it unblocks, and one that
-never opened the bot is reported as out of reach.
+blocked the bot is put on record for a start after it unblocks (when Redis
+cannot save the record, the reply asks to run the command again after the
+unblock), and one that never opened the bot is reported as out of reach.
 
 ## Throttling
 

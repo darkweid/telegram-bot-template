@@ -38,7 +38,8 @@ async def set_bot_commands(
     language, and once without a language for users whose language we do not
     support. Every admin and developer then gets a menu of their own in their
     private chat, recorded in `menus`; a recorded chat that lost its role
-    loses its menu first."""
+    loses its menu first. A record that fails to save is not retried: the
+    member keeps the role and the menu, and the next start records it again."""
     await remove_former_member_menus(bot, menus, roles)
     await _set_menu(bot, i18n, PUBLIC_COMMANDS, BotCommandScopeAllPrivateChats())
     for chat_id in roles.members:

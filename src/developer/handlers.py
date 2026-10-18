@@ -67,6 +67,11 @@ async def reset_menu(
             text = f"Role menu of chat {chat_id} removed."
         case MenuReset.GONE:
             text = f"Chat {chat_id} is out of reach; nothing to remove."
+        case MenuReset.BLOCKED_UNRECORDED:
+            text = (
+                f"Chat {chat_id} has blocked the bot, and the record could not "
+                "be saved; run /reset_menu again after it unblocks."
+            )
         case MenuReset.BLOCKED:
             text = (
                 f"Chat {chat_id} has blocked the bot; "

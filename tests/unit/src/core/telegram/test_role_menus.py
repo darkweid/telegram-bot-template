@@ -256,3 +256,16 @@ async def test_reset_chat_menu_records_a_chat_that_blocked_the_bot() -> None:
     assert [(r.levelname, r.getMessage()) for r in records] == [
         ("DEBUG", "Role menu kept chat_id=7 source=command reason=blocked")
     ]
+
+
+async def test_reset_chat_menu_says_when_a_blocked_chat_was_not_recorded() -> None:
+    """Promising a cleanup at a later start without a record would be a lie:
+    the developer is told to run the command again instead."""
+    session = FakeTelegramSession()
+    session.queue(DeleteMyCommands, BLOCKED)
+    redis, menus = await _recorded()
+    # The delete goes to Telegram only, so the SADD is the next Redis command.
+    redis.fail_next_commands(1)
+    outcome = await reset_chat_menu(make_bot(session), menus, NOBODY, 7)
+    assert outcome is MenuReset.BLOCKED_UNRECORDED
+    assert await menus.known() == set()
