@@ -17,9 +17,10 @@ user reads as "This feature is not available in this bot."
 To turn it on, set in `.env`:
 
 - `LLM_PROVIDER` - `anthropic` or `openrouter`;
-- `LLM_MODEL` - the model id, `claude-sonnet-5-5` by default. Anthropic ids
-  carry no vendor prefix; OpenRouter ids are `<vendor>/<model>`
-  (`google/gemini-3.8-flash`);
+- `LLM_MODEL` - the model id of the default tier, `ModelTier.MEDIUM`,
+  `claude-sonnet-5-5` by default; it also answers a fast or strong tier left
+  empty ([model tiers](#model-tiers)). Anthropic ids carry no vendor prefix;
+  OpenRouter ids are `<vendor>/<model>` (`google/gemini-3.8-flash`);
 - that provider's key, `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY`.
 
 `.env.example` keeps a working provider and fallback pair in commented lines
@@ -63,15 +64,16 @@ answer as the next request's history needs it. An `LLMRequest` carries:
   caches the history up to the last message, which pays off in a tool loop.
   On OpenRouter only the system prompt of an `anthropic/*` model is marked,
   the other vendors cache repeated prefixes on their own);
-- `tier` - `ModelTier.STRONG` (default) or `ModelTier.FAST`: the domain names
-  the kind of work, the configuration names the model (`LLM_MODEL`,
-  `LLM_MODEL_FAST`); `FAST` only for very simple calls (see
-  [model tiers](#model-tiers)). A fallback keeps the tier and takes its own
-  model of it;
+- `tier` - `ModelTier.FAST`, `ModelTier.MEDIUM` (default) or
+  `ModelTier.STRONG`: the domain names the kind of work, the configuration
+  names the model (`LLM_MODEL_FAST`, `LLM_MODEL`, `LLM_MODEL_STRONG`) and its
+  effort; `FAST` only for very simple calls (see [model tiers](#model-tiers)).
+  A fallback keeps the tier and takes its own model of it;
 - `effort` - `low`, `medium` or `high`, how hard the model reasons; None
-  leaves the model's default. Anthropic gets it in `output_config`,
-  OpenRouter as `reasoning.effort`. Keep it fixed across the calls of one
-  conversation: a change drops the provider's cache;
+  takes the tier's effort from the configuration (see [Effort](#effort)), a
+  value here replaces it. Anthropic gets it in `output_config`, OpenRouter as
+  `reasoning.effort`. Keep it fixed across the calls of one conversation: a
+  change drops the provider's cache;
 - `tools` and `tool_choice` - see [Tools](#tools).
 
 A malformed request (no purpose, no messages, a purpose too long) raises
@@ -129,21 +131,35 @@ response = await self._llm.structured(request, NoteSummary)
 
 ## Model tiers
 
-A request names the kind of work with `tier`, not a model id.
-`ModelTier.STRONG` is the default and uses `LLM_MODEL`; `ModelTier.FAST`
-uses `LLM_MODEL_FAST`, only for very simple calls: a short classification or
-parse with no tools and nothing that gets stored. An agent loop, an estimate
-and anything that writes go to a stronger tier: a small model in a tool loop
-repeats itself and invents arguments. An empty `LLM_MODEL_FAST` means the
-strong model of the same provider. Each `llm_usage` row stores the model: the one that answered, or
-the one asked for when the call failed. `/stats` groups spending by purpose
-and by user, not by model or tier.
+A request names the kind of work with `tier`, not a model id. There are
+three:
+
+- `ModelTier.FAST` uses `LLM_MODEL_FAST` (`.env.example`: `claude-haiku-5-5`),
+  only for very simple calls: a short classification or parse with no tools
+  and nothing that gets stored. An agent loop, an estimate and anything that
+  writes go to a stronger tier: a small model in a tool loop repeats itself
+  and invents arguments.
+- `ModelTier.MEDIUM` is the default and uses `LLM_MODEL`
+  (`claude-sonnet-5-5`): agent loops and most work.
+- `ModelTier.STRONG` uses `LLM_MODEL_STRONG` (`.env.example`:
+  `claude-opus-5-5`), for rare work where knowledge matters more than price.
+
+An empty `LLM_MODEL_FAST` or `LLM_MODEL_STRONG` means `LLM_MODEL`, so an
+`.env` that sets one model answers every tier with it. Each `llm_usage` row
+stores the model: the one that answered, or the one asked for when the call
+failed. `/stats` groups spending by purpose and by user, not by model or
+tier.
 
 ## Effort
 
-`effort` (`low`, `medium`, `high`) sets how hard the model reasons before it
-answers; None sends nothing and leaves the model's default. Anthropic gets it
-as `output_config.effort`, OpenRouter as `reasoning.effort`. A higher effort
+Effort (`low`, `medium`, `high`) sets how hard the model reasons before it
+answers. It is configured per tier, the same for both providers, since it
+belongs to the kind of work rather than to a vendor: `LLM_EFFORT_FAST`,
+`LLM_EFFORT_MEDIUM`, `LLM_EFFORT_STRONG`, lowercase. An empty key sends
+nothing and leaves the model's default. A request's own `effort` replaces the
+tier's, the way `model` replaces the tier's model; the fallback resolves the
+same tier's effort from the same keys. Anthropic gets it as
+`output_config.effort`, OpenRouter as `reasoning.effort`. A higher effort
 costs output tokens, so raise `max_tokens` with it. The provider's cache is
 keyed by the request prefix, so keep the value fixed across the calls of one
 conversation.
@@ -312,7 +328,8 @@ primary vendor's id. A refusal or an unreadable answer does not switch: the
 other vendor would most likely repeat it, and be paid for twice.
 
 The fallback answers at the request's tier with its own models
-(`LLM_FALLBACK_MODEL`, `LLM_FALLBACK_MODEL_FAST`). A history with tool calls
+(`LLM_FALLBACK_MODEL`, `LLM_FALLBACK_MODEL_FAST`, `LLM_FALLBACK_MODEL_STRONG`;
+an empty tier model means `LLM_FALLBACK_MODEL`) and the tier's effort. A history with tool calls
 goes over as it is, minus the primary's provider blocks; on a model that
 reasons, a switch in the middle of a tool loop may still be refused, since
 the last assistant turn lost its own reasoning. That surfaces as
