@@ -22,6 +22,7 @@ from src.core.llm.errors import LLMError
 from src.core.llm.interface import LLMClient
 from src.core.llm.structured import combine_usage
 from src.core.llm.types import (
+    UNKNOWN_TOOL_NAME,
     LLMMessage,
     LLMRequest,
     LLMResponse,
@@ -34,9 +35,6 @@ from src.core.llm.types import (
 logger = get_logger(__name__)
 
 NOT_RUN_TEXT = "Not run: the time limit was reached."
-# The name the log line counts a call to a tool that does not exist under:
-# the name itself is model output.
-UNKNOWN_TOOL = "<unknown>"
 
 
 class ToolResult(BaseModel):
@@ -225,7 +223,7 @@ class _Run:
 
     def _known(self, name: str) -> str:
         """A tool name fit for a log line: the model's own text is not."""
-        return name if name in self._tools else UNKNOWN_TOOL
+        return name if name in self._tools else UNKNOWN_TOOL_NAME
 
     async def _call_model(self, client: LLMClient) -> LLMResponse | None:
         """None when the deadline cut the call."""
@@ -289,7 +287,7 @@ class _Run:
         """(None, None) when the deadline cut the tool."""
         tool = self._tools.get(call.name)
         if tool is None:
-            logger.info("Tool %s unknown", UNKNOWN_TOOL)
+            logger.info("Tool %s unknown", UNKNOWN_TOOL_NAME)
             names = ", ".join(self._tools)
             text = f'Unknown tool "{call.name}". Available tools: {names}.'
             return _error(call, text), None
