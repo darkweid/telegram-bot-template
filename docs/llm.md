@@ -158,8 +158,10 @@ belongs to the kind of work rather than to a vendor: `LLM_EFFORT_FAST`,
 `LLM_EFFORT_MEDIUM`, `LLM_EFFORT_STRONG`, lowercase. An empty key sends
 nothing and leaves the model's default. A request's own `effort` replaces the
 tier's, the way `model` replaces the tier's model; the fallback resolves the
-same tier's effort from the same keys. Anthropic gets it as
-`output_config.effort`, OpenRouter as `reasoning.effort`. A higher effort
+same tier's effort from the same keys. Set it only for a tier whose model
+takes effort: a model that rejects it fails every call of the tier, and the
+calls go to the fallback. Anthropic gets it as `output_config.effort`,
+OpenRouter as `reasoning.effort`. A higher effort
 costs output tokens, so raise `max_tokens` with it. The provider's cache is
 keyed by the request prefix, so keep the value fixed across the calls of one
 conversation.
@@ -329,11 +331,11 @@ other vendor would most likely repeat it, and be paid for twice.
 
 The fallback answers at the request's tier with its own models
 (`LLM_FALLBACK_MODEL`, `LLM_FALLBACK_MODEL_FAST`, `LLM_FALLBACK_MODEL_STRONG`;
-an empty tier model means `LLM_FALLBACK_MODEL`) and the tier's effort. A history with tool calls
-goes over as it is, minus the primary's provider blocks; on a model that
-reasons, a switch in the middle of a tool loop may still be refused, since
-the last assistant turn lost its own reasoning. That surfaces as
-`LLMUnavailable` from the fallback.
+an empty tier model means `LLM_FALLBACK_MODEL`) and the tier's effort. A
+history with tool calls goes over as it is, minus the primary's provider
+blocks; on a model that reasons, a switch in the middle of a tool loop may
+still be refused, since the last assistant turn lost its own reasoning. That
+surfaces as `LLMUnavailable` from the fallback.
 
 The fallback must be the other provider, so that one vendor's outage cannot
 stop both paths; config refuses the same provider twice.
