@@ -164,14 +164,17 @@ key keeps the records of bots that share one Redis apart. On every start,
 before the role menus are set, each recorded chat that no longer holds a role
 loses its menu in every language and leaves the record: removing an id from
 `ADMIN_IDS` or `DEVELOPER_IDS` takes the role away at once and the menu at the
-next start. A chat that blocked the bot or never opened it leaves the record
-quietly. A Redis outage at that moment costs only the cleanup and the record:
-the bot logs a warning and the menus are still set.
+next start. A chat that never opened the bot leaves the record quietly. A
+chat that blocked the bot stays on record: Telegram keeps its menu and shows
+it again once the chat unblocks, so every start tries again. A Redis outage at
+that moment costs only the cleanup and the record: the bot logs a warning and
+the menus are still set.
 
 `/reset_menu <chat id>` removes a chat's role menu by hand, for a menu the
 record does not know (one set before it existed). A chat that still holds a
-role keeps its menu, which the next start would set again anyway; a chat out
-of reach is reported as such and leaves the record.
+role keeps its menu, which the next start would set again anyway; a chat that
+blocked the bot is put on record for a start after it unblocks, and one that
+never opened the bot is reported as out of reach.
 
 ## Throttling
 

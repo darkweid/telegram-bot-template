@@ -25,6 +25,9 @@ BOT_ID = 123456789
 CHAT_NOT_FOUND = TelegramBadRequest(
     method=DeleteMyCommands(), message="Bad Request: chat not found"
 )
+BLOCKED = TelegramForbiddenError(
+    method=DeleteMyCommands(), message="Forbidden: bot was blocked by the user"
+)
 
 
 def _deleted_for(session: FakeTelegramSession, chat_id: int) -> list[DeleteMyCommands]:
@@ -72,29 +75,34 @@ async def test_a_current_member_keeps_the_menu() -> None:
     assert await menus.known() == {10}
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        TelegramForbiddenError(
-            method=DeleteMyCommands(), message="Forbidden: bot was blocked by the user"
-        ),
-        CHAT_NOT_FOUND,
-    ],
-)
-async def test_a_former_member_who_blocked_the_bot_is_forgotten(
-    error: Exception,
-) -> None:
-    """A chat out of reach has no menu anyone sees; keeping its id would retry
-    the delete on every start, and failing would keep the bot down."""
+async def test_a_former_member_who_blocked_the_bot_stays_on_record() -> None:
+    """Telegram keeps the menu of a chat that blocked the bot and shows it
+    again once it unblocks; forgetting the id would leave no start able to
+    remove it."""
     session = FakeTelegramSession()
-    session.queue(DeleteMyCommands, error)
+    session.queue(DeleteMyCommands, BLOCKED)
+    _, menus = await _recorded(7)
+    with captured_logs(LOGGER) as records:
+        await remove_former_member_menus(make_bot(session), menus, NOBODY)
+    assert len(_deleted_for(session, 7)) == 1
+    assert await menus.known() == {7}
+    assert [(r.levelname, r.getMessage()) for r in records] == [
+        ("DEBUG", "Role menu kept chat_id=7 source=startup reason=blocked")
+    ]
+
+
+async def test_a_former_member_whose_chat_is_gone_is_forgotten() -> None:
+    """A chat the bot never reached has no menu to come back; keeping its id
+    would retry the delete on every start."""
+    session = FakeTelegramSession()
+    session.queue(DeleteMyCommands, CHAT_NOT_FOUND)
     _, menus = await _recorded(7)
     with captured_logs(LOGGER) as records:
         await remove_former_member_menus(make_bot(session), menus, NOBODY)
     assert len(_deleted_for(session, 7)) == 1
     assert await menus.known() == set()
-    assert [r.getMessage() for r in records] == [
-        "Role menu removed chat_id=7 source=startup reached=False"
+    assert [(r.levelname, r.getMessage()) for r in records] == [
+        ("INFO", "Role menu removed chat_id=7 source=startup reached=False")
     ]
 
 
@@ -220,7 +228,7 @@ async def test_reset_chat_menu_reports_a_record_it_could_not_drop() -> None:
     assert await menus.known() == {7}
 
 
-async def test_reset_chat_menu_names_an_unreachable_chat() -> None:
+async def test_reset_chat_menu_names_a_chat_that_is_gone() -> None:
     """Saying "removed" for a chat Telegram refused would claim a change that
     did not happen; the record goes all the same, since nobody sees that menu."""
     session = FakeTelegramSession()
@@ -228,8 +236,23 @@ async def test_reset_chat_menu_names_an_unreachable_chat() -> None:
     _, menus = await _recorded(7)
     with captured_logs(LOGGER) as records:
         outcome = await reset_chat_menu(make_bot(session), menus, NOBODY, 7)
-    assert outcome is MenuReset.UNREACHABLE
+    assert outcome is MenuReset.GONE
     assert await menus.known() == set()
     assert [r.getMessage() for r in records] == [
         "Role menu removed chat_id=7 source=command reached=False"
+    ]
+
+
+async def test_reset_chat_menu_records_a_chat_that_blocked_the_bot() -> None:
+    """The menu survives a block and shows again after it; recording the chat
+    hands the delete to a start after it unblocks."""
+    session = FakeTelegramSession()
+    session.queue(DeleteMyCommands, BLOCKED)
+    _, menus = await _recorded()
+    with captured_logs(LOGGER) as records:
+        outcome = await reset_chat_menu(make_bot(session), menus, NOBODY, 7)
+    assert outcome is MenuReset.BLOCKED
+    assert await menus.known() == {7}
+    assert [(r.levelname, r.getMessage()) for r in records] == [
+        ("DEBUG", "Role menu kept chat_id=7 source=command reason=blocked")
     ]

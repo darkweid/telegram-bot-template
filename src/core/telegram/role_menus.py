@@ -21,11 +21,21 @@ def role_menu_chats_key(bot_id: int) -> str:
     return f"bot:{bot_id}:role_menu_chats"
 
 
+class MenuDeletion(Enum):
+    REMOVED = auto()
+    # The chat blocked the bot: the menu stays in Telegram and shows again
+    # once it unblocks, so the chat stays on record for a later start.
+    BLOCKED = auto()
+    # The chat does not exist for the bot: there is no menu to come back.
+    GONE = auto()
+
+
 class MenuReset(Enum):
     MEMBER = auto()
     REMOVED = auto()
     RECORD_KEPT = auto()
-    UNREACHABLE = auto()
+    BLOCKED = auto()
+    GONE = auto()
 
 
 class RoleMenuChats:
@@ -80,36 +90,40 @@ def is_chat_not_found(error: TelegramBadRequest) -> bool:
     return "chat not found" in error.message.lower()
 
 
-async def remove_chat_menu(bot: Bot, chat_id: int) -> bool:
+async def remove_chat_menu(bot: Bot, chat_id: int) -> MenuDeletion:
     """Delete the chat's own menu in every language the bot sets one in.
 
-    False when the chat is out of reach: one that blocked the bot or never
-    opened it has no menu anyone can see, so Forbidden and "chat not found"
-    end the call quietly. Any other rejection raises, as it does when a menu
-    is set.
+    Forbidden (the chat blocked the bot) and "chat not found" (it never opened
+    the bot) end the call quietly with their outcome; any other rejection
+    raises, as it does when a menu is set.
     """
     scope = BotCommandScopeChat(chat_id=chat_id)
     try:
         for language_code in (None, *SUPPORTED_LOCALES):
             await bot.delete_my_commands(scope=scope, language_code=language_code)
     except TelegramForbiddenError:
-        return False
+        return MenuDeletion.BLOCKED
     except TelegramBadRequest as error:
         if not is_chat_not_found(error):
             raise
-        return False
-    return True
+        return MenuDeletion.GONE
+    return MenuDeletion.REMOVED
 
 
 async def remove_former_member_menus(
     bot: Bot, menus: RoleMenuChats, roles: Roles
 ) -> None:
     """Remove the menu of every recorded chat that no longer holds a role.
-    A chat in `roles.members` is skipped, so a member's menu is never removed."""
+    A chat in `roles.members` is skipped, so a member's menu is never removed.
+    A chat that blocked the bot stays on record, so a start after it unblocks
+    removes the menu."""
     for chat_id in sorted(await menus.known() - set(roles.members)):
-        reached = await remove_chat_menu(bot, chat_id)
+        deletion = await remove_chat_menu(bot, chat_id)
+        if deletion is MenuDeletion.BLOCKED:
+            _log_kept(chat_id, "startup")
+            continue
         await menus.discard(chat_id)
-        _log_removed(chat_id, "startup", reached=reached)
+        _log_removed(chat_id, "startup", reached=deletion is MenuDeletion.REMOVED)
 
 
 async def reset_chat_menu(
@@ -117,15 +131,20 @@ async def reset_chat_menu(
 ) -> MenuReset:
     """Remove a chat's role menu by hand, for menus set before they were
     recorded. A current member keeps theirs: removing it would leave them
-    without a menu until the next start. An unreachable chat leaves the record
-    too: it has no menu anyone can see."""
+    without a menu until the next start. A chat that blocked the bot is put
+    on record instead, so a start after it unblocks removes the menu; a chat
+    that does not exist leaves the record."""
     if roles.is_privileged(chat_id):
         return MenuReset.MEMBER
-    reached = await remove_chat_menu(bot, chat_id)
+    deletion = await remove_chat_menu(bot, chat_id)
+    if deletion is MenuDeletion.BLOCKED:
+        await menus.add(chat_id)
+        _log_kept(chat_id, "command")
+        return MenuReset.BLOCKED
     forgotten = await menus.discard(chat_id)
-    _log_removed(chat_id, "command", reached=reached)
-    if not reached:
-        return MenuReset.UNREACHABLE
+    _log_removed(chat_id, "command", reached=deletion is MenuDeletion.REMOVED)
+    if deletion is MenuDeletion.GONE:
+        return MenuReset.GONE
     return MenuReset.REMOVED if forgotten else MenuReset.RECORD_KEPT
 
 
@@ -133,3 +152,7 @@ def _log_removed(chat_id: int, source: str, *, reached: bool) -> None:
     logger.info(
         "Role menu removed chat_id=%s source=%s reached=%s", chat_id, source, reached
     )
+
+
+def _log_kept(chat_id: int, source: str) -> None:
+    logger.debug("Role menu kept chat_id=%s source=%s reason=blocked", chat_id, source)

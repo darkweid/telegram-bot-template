@@ -63,8 +63,13 @@ async def reset_menu(
             )
         case MenuReset.REMOVED:
             text = f"Role menu of chat {chat_id} removed."
-        case MenuReset.UNREACHABLE:
+        case MenuReset.GONE:
             text = f"Chat {chat_id} is out of reach; nothing to remove."
+        case MenuReset.BLOCKED:
+            text = (
+                f"Chat {chat_id} has blocked the bot; "
+                "its menu is removed at a start after it unblocks."
+            )
         case MenuReset.RECORD_KEPT:
             text = (
                 f"Role menu of chat {chat_id} removed. Redis is unavailable, "
