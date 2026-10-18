@@ -16,6 +16,7 @@ from dishka import AsyncContainer, Provider
 from loggers import get_logger
 from src.core.http.client import close_http_clients
 from src.core.telegram.background import BackgroundRunner
+from src.core.telegram.role_menus import RoleMenuChats
 from src.core.telegram.roles import Roles
 from src.main.commands import set_bot_commands
 from src.main.config import Config, WebServerConfig
@@ -59,7 +60,10 @@ async def bot_runtime(
         dp = await create_dispatcher(container)
         bot = await container.get(Bot)
         await set_bot_commands(
-            bot, await container.get(I18n), await container.get(Roles)
+            bot,
+            await container.get(I18n),
+            await container.get(Roles),
+            await container.get(RoleMenuChats),
         )
         yield BotRuntime(
             config=config,

@@ -82,6 +82,7 @@ from src.core.telegram.middlewares.throttling import (
     ThrottleRule,
     ThrottlingMiddleware,
 )
+from src.core.telegram.role_menus import RoleMenuChats
 from src.core.telegram.roles import Roles
 from src.core.telegram.session import (
     ForbiddenMiddleware,
@@ -212,6 +213,10 @@ class RedisProvider(Provider):
         client = create_redis_client(redis.dsn)
         yield client
         await client.aclose()
+
+    @provide
+    def role_menus(self, redis: Redis) -> RoleMenuChats:
+        return RoleMenuChats(redis)
 
     @provide
     async def tasks_client(self, redis: RedisConfig) -> AsyncIterator[TasksRedis]:

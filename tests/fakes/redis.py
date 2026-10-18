@@ -60,6 +60,8 @@ class InMemoryRedis:
         # generation real Redis - whose clock moves between scripts - never does.
         self._last_cache_generation = 0
         self._store: dict[str, str] = {}
+        # Sets live apart from strings; no caller gives them a TTL.
+        self._sets: dict[str, set[str]] = {}
         self._expires: dict[str, float] = {}
         self._scripts: dict[str, str] = {}
         # Keys every evalsha ran against, in order. The rate limiter is the only
@@ -254,6 +256,33 @@ class InMemoryRedis:
             keys = keys[:count]
         return 0, keys
 
+    async def sadd(self, key: str | bytes, *values: Any) -> int:
+        await self._check_failure()
+        if self.out_of_memory:
+            raise redis_exc.OutOfMemoryError(
+                "command not allowed when used memory > 'maxmemory'."
+            )
+        members = self._sets.setdefault(_normalize_key(key), set())
+        added = {_normalize_value(value) for value in values} - members
+        members |= added
+        return len(added)
+
+    async def srem(self, key: str | bytes, *values: Any) -> int:
+        """Allowed on a full instance: Redis refuses only commands that may
+        grow memory."""
+        await self._check_failure()
+        key_norm = _normalize_key(key)
+        members = self._sets.get(key_norm, set())
+        removed = {_normalize_value(value) for value in values} & members
+        members -= removed
+        if not members:
+            self._sets.pop(key_norm, None)
+        return len(removed)
+
+    async def smembers(self, key: str | bytes) -> set[str]:
+        await self._check_failure()
+        return set(self._sets.get(_normalize_key(key), set()))
+
     async def script_load(self, script: str) -> str:
         await self._check_failure()
         sha = hashlib.sha1(script.encode("utf-8")).hexdigest()
@@ -413,7 +442,7 @@ class InMemoryRedis:
     def keys_snapshot(self) -> list[str]:
         """All keys currently held. For tests asserting a value never leaked into
         a key, not a Redis API."""
-        return list(self._store)
+        return [*self._store, *self._sets]
 
     async def aclose(self) -> None:
         self.closed = True

@@ -18,6 +18,7 @@ from src.core.outbox.interface import TaskPublisher
 from src.core.redis.degradation import RedisDegradationReporter
 from src.core.telegram.alerts import AlertLimiter, AlertSession
 from src.core.telegram.middlewares.throttling import ThrottleLimiter
+from src.core.telegram.role_menus import RoleMenuChats
 from src.core.telegram.session import UnreachableUserRecorder
 from src.main.config import Config
 from src.main.di import build_container
@@ -101,6 +102,9 @@ class TestOverrides(SessionOnly):
         self.publisher = RecordingTaskPublisher()
         self.llm = FakeLLMClient()
         self.transcriber = FakeTranscriber()
+        # The startup cleanup reads it on every bot_runtime: without the fake
+        # the real client would dial localhost:6379.
+        self.role_menus = RoleMenuChats(InMemoryRedis())
 
     @provide(override=True)
     def fsm_storage(self) -> BaseStorage:
@@ -114,6 +118,10 @@ class TestOverrides(SessionOnly):
     def cache(self) -> Cache:
         # In process and per container: tests never share cached users.
         return InMemoryCache(JsonSerializer(), default_ttl=60, version_ttl=600)
+
+    @provide(override=True)
+    def role_menu_chats(self) -> RoleMenuChats:
+        return self.role_menus
 
     @provide(override=True)
     def unreachable_recorder(self) -> UnreachableUserRecorder:

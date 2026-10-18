@@ -14,6 +14,11 @@ from loggers import get_logger
 from src.admin.commands import ADMIN_COMMANDS
 from src.core.locales import SUPPORTED_LOCALES
 from src.core.telegram.commands import BotCommandSpec
+from src.core.telegram.role_menus import (
+    RoleMenuChats,
+    is_chat_not_found,
+    remove_former_member_menus,
+)
 from src.core.telegram.roles import Roles
 from src.developer.commands import DEVELOPER_COMMANDS
 from src.note.commands import NOTE_COMMANDS
@@ -26,11 +31,15 @@ logger = get_logger(__name__)
 PUBLIC_COMMANDS: tuple[BotCommandSpec, ...] = (*USER_COMMANDS, *NOTE_COMMANDS)
 
 
-async def set_bot_commands(bot: Bot, i18n: I18n, roles: Roles) -> None:
+async def set_bot_commands(
+    bot: Bot, i18n: I18n, roles: Roles, menus: RoleMenuChats
+) -> None:
     """Publish the command menu (PUBLIC_COMMANDS): once per supported
     language, and once without a language for users whose language we do not
     support. Every admin and developer then gets a menu of their own in their
-    private chat."""
+    private chat, recorded in `menus`; a recorded chat that lost its role
+    loses its menu first."""
+    await remove_former_member_menus(bot, menus, roles)
     await _set_menu(bot, i18n, PUBLIC_COMMANDS, BotCommandScopeAllPrivateChats())
     for chat_id in roles.members:
         specs = list(PUBLIC_COMMANDS)
@@ -47,9 +56,11 @@ async def set_bot_commands(bot: Bot, i18n: I18n, roles: Roles) -> None:
             # Only "chat not found" (the member never opened the bot) is
             # tolerated; any other rejection is a bug in a command spec and
             # must fail startup instead of silently dropping every role menu.
-            if "chat not found" not in error.message.lower():
+            if not is_chat_not_found(error):
                 raise
             _warn_menu_skipped(chat_id, error)
+        else:
+            await menus.add(chat_id)
 
 
 def _warn_menu_skipped(chat_id: int, error: Exception) -> None:
