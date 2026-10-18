@@ -102,12 +102,38 @@ async def test_a_fallback_provider_records_each_provider_apart(
     assert sorted(closed) == ["AnthropicLLMClient", "OpenRouterLLMClient"]
 
 
-async def test_each_provider_gets_a_model_per_tier(
-    settings: Config, i18n: I18n
-) -> None:
-    """An empty fast model means the strong one; a fallback keeps the tier
-    with its own models, since a model in the request is the primary's id."""
-    config = with_llm(settings, **WITH_FALLBACK, LLM_MODEL_FAST="claude-haiku-5-5")
+async def test_unset_tiers_fall_back_to_llm_model(settings: Config, i18n: I18n) -> None:
+    """An .env written before the tiers existed sets one model per provider;
+    every tier must keep answering with it, the fallback's included."""
+    container = build_container(
+        with_llm(settings, **WITH_FALLBACK), SessionOnly(FakeTelegramSession(), i18n)
+    )
+    try:
+        client = await container.get(LLMClient)
+        assert isinstance(client, FallbackLLMClient)
+        assert isinstance(client.primary, RecordingLLMClient)
+        assert isinstance(client.fallback, RecordingLLMClient)
+        assert dict(client.primary.models) == dict.fromkeys(
+            ModelTier, "claude-sonnet-5-5"
+        )
+        assert dict(client.fallback.models) == dict.fromkeys(
+            ModelTier, "vendor/fallback-model"
+        )
+    finally:
+        await container.close()
+
+
+async def test_each_tier_takes_its_own_model(settings: Config, i18n: I18n) -> None:
+    """A fallback keeps the tier with its own models, since a model in the
+    request is the primary's id."""
+    config = with_llm(
+        settings,
+        **WITH_FALLBACK,
+        LLM_MODEL_FAST="claude-haiku-5-5",
+        LLM_MODEL_STRONG="claude-opus-5-5",
+        LLM_FALLBACK_MODEL_FAST="vendor/fallback-lite",
+        LLM_FALLBACK_MODEL_STRONG="vendor/fallback-pro",
+    )
     container = build_container(config, SessionOnly(FakeTelegramSession(), i18n))
     try:
         client = await container.get(LLMClient)
@@ -115,12 +141,14 @@ async def test_each_provider_gets_a_model_per_tier(
         assert isinstance(client.primary, RecordingLLMClient)
         assert isinstance(client.fallback, RecordingLLMClient)
         assert dict(client.primary.models) == {
-            ModelTier.STRONG: "claude-sonnet-5-5",
             ModelTier.FAST: "claude-haiku-5-5",
+            ModelTier.MEDIUM: "claude-sonnet-5-5",
+            ModelTier.STRONG: "claude-opus-5-5",
         }
         assert dict(client.fallback.models) == {
-            ModelTier.STRONG: "vendor/fallback-model",
-            ModelTier.FAST: "vendor/fallback-model",
+            ModelTier.FAST: "vendor/fallback-lite",
+            ModelTier.MEDIUM: "vendor/fallback-model",
+            ModelTier.STRONG: "vendor/fallback-pro",
         }
     finally:
         await container.close()
@@ -190,21 +218,30 @@ async def test_handler_tests_get_the_fake_client(settings: Config, i18n: I18n) -
         await container.close()
 
 
-def test_an_empty_fast_model_falls_back_to_the_strong_one() -> None:
+def test_empty_tier_models_fall_back_to_the_medium_one() -> None:
     """A bot that sets one model must get it for every tier."""
-    assert dict(_tier_models("a", "")) == {ModelTier.STRONG: "a", ModelTier.FAST: "a"}
+    assert dict(_tier_models("a", "", "")) == dict.fromkeys(ModelTier, "a")
 
 
-def test_a_fast_model_takes_the_fast_tier_only() -> None:
-    assert dict(_tier_models("a", "b")) == {ModelTier.STRONG: "a", ModelTier.FAST: "b"}
+def test_a_tier_model_takes_its_tier_only() -> None:
+    assert dict(_tier_models("a", "b", "")) == {
+        ModelTier.FAST: "b",
+        ModelTier.MEDIUM: "a",
+        ModelTier.STRONG: "a",
+    }
+    assert dict(_tier_models("a", "", "c")) == {
+        ModelTier.FAST: "a",
+        ModelTier.MEDIUM: "a",
+        ModelTier.STRONG: "c",
+    }
 
 
 def test_the_tier_mapping_is_read_only() -> None:
     """Both adapters and the recorder share one mapping; a write would change
     the model of every later call."""
-    models = _tier_models("a", "b")
+    models = _tier_models("a", "b", "c")
     with pytest.raises(TypeError):
-        models[ModelTier.FAST] = "c"  # type: ignore[index]
+        models[ModelTier.FAST] = "d"  # type: ignore[index]
 
 
 TRANSCRIBER = {

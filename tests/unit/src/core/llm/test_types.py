@@ -149,10 +149,11 @@ def test_two_tools_of_one_name_are_refused() -> None:
         LLMRequest(purpose="test", messages=HELLO, tools=(tool, tool))
 
 
-def test_a_request_defaults_to_the_strong_tier_without_tools() -> None:
-    """The defaults keep every existing call as it was."""
+def test_a_request_defaults_to_the_medium_tier_without_tools() -> None:
+    """The defaults keep every existing call as it was: the medium tier is
+    LLM_MODEL, the model a request without a tier always went to."""
     request = LLMRequest(purpose="test", messages=HELLO)
-    assert request.tier is ModelTier.STRONG
+    assert request.tier is ModelTier.MEDIUM
     assert request.tools == ()
     assert request.tool_choice == "auto"
     assert request.effort is None

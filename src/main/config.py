@@ -374,12 +374,18 @@ class LLMConfig(BaseSettings):
     # classification or parse with no tools and nothing stored. Empty means
     # LLM_MODEL.
     LLM_MODEL_FAST: str = ""
+    # The model of ModelTier.STRONG requests: rare work where knowledge matters
+    # more than price. Empty means LLM_MODEL.
+    LLM_MODEL_STRONG: str = ""
     # Takes over when the primary is unavailable, times out or is rate limited.
     LLM_FALLBACK_PROVIDER: LLMProviderName | None = None
     LLM_FALLBACK_MODEL: str = ""
     # The fallback's model of ModelTier.FAST requests (very simple calls only);
     # empty means LLM_FALLBACK_MODEL.
     LLM_FALLBACK_MODEL_FAST: str = ""
+    # The fallback's model of ModelTier.STRONG requests; empty means
+    # LLM_FALLBACK_MODEL.
+    LLM_FALLBACK_MODEL_STRONG: str = ""
     ANTHROPIC_API_KEY: SecretStr = SecretStr("")
     OPENROUTER_API_KEY: SecretStr = SecretStr("")
     # OpenRouter's attribution headers (HTTP-Referer, X-Title); blank sends none.
@@ -447,10 +453,9 @@ class LLMConfig(BaseSettings):
                 )
             return self
         self._require_provider(self.LLM_PROVIDER, self.LLM_MODEL, "LLM_MODEL")
-        if self.LLM_MODEL_FAST:
-            _require_model_shape(
-                self.LLM_PROVIDER, self.LLM_MODEL_FAST, "LLM_MODEL_FAST"
-            )
+        for key in ("LLM_MODEL_FAST", "LLM_MODEL_STRONG"):
+            if model := getattr(self, key):
+                _require_model_shape(self.LLM_PROVIDER, model, key)
         if self.LLM_FALLBACK_PROVIDER is None:
             return self
         if self.LLM_FALLBACK_PROVIDER == self.LLM_PROVIDER:
@@ -461,12 +466,9 @@ class LLMConfig(BaseSettings):
         self._require_provider(
             self.LLM_FALLBACK_PROVIDER, self.LLM_FALLBACK_MODEL, "LLM_FALLBACK_MODEL"
         )
-        if self.LLM_FALLBACK_MODEL_FAST:
-            _require_model_shape(
-                self.LLM_FALLBACK_PROVIDER,
-                self.LLM_FALLBACK_MODEL_FAST,
-                "LLM_FALLBACK_MODEL_FAST",
-            )
+        for key in ("LLM_FALLBACK_MODEL_FAST", "LLM_FALLBACK_MODEL_STRONG"):
+            if model := getattr(self, key):
+                _require_model_shape(self.LLM_FALLBACK_PROVIDER, model, key)
         return self
 
     @model_validator(mode="after")

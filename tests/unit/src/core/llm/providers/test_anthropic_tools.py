@@ -29,7 +29,7 @@ from tests.helpers.llm_bodies import (
 )
 from tests.helpers.llm_server import ScriptedLLMServer
 
-MODELS = {ModelTier.STRONG: "claude-sonnet-5-5", ModelTier.FAST: "claude-haiku-5-5"}
+MODELS = {ModelTier.MEDIUM: "claude-sonnet-5-5", ModelTier.FAST: "claude-haiku-5-5"}
 
 
 class Lookup(BaseModel):

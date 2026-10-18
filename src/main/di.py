@@ -344,10 +344,16 @@ def _required(value: str, key: str) -> str:
     return value
 
 
-def _tier_models(strong: str, fast: str) -> Mapping[ModelTier, str]:
-    # An empty fast model means the strong one: a bot that sets one model
-    # calls it for every tier.
-    return MappingProxyType({ModelTier.STRONG: strong, ModelTier.FAST: fast or strong})
+def _tier_models(medium: str, fast: str, strong: str) -> Mapping[ModelTier, str]:
+    # An empty fast or strong model means the medium one: a bot that sets one
+    # model calls it for every tier.
+    return MappingProxyType(
+        {
+            ModelTier.FAST: fast or medium,
+            ModelTier.MEDIUM: medium,
+            ModelTier.STRONG: strong or medium,
+        }
+    )
 
 
 def _build_adapter(
@@ -435,7 +441,7 @@ class LLMProvider(Provider):
         async with AsyncExitStack() as adapters:
             primary = _recorded_adapter(
                 llm.LLM_PROVIDER,
-                _tier_models(llm.LLM_MODEL, llm.LLM_MODEL_FAST),
+                _tier_models(llm.LLM_MODEL, llm.LLM_MODEL_FAST, llm.LLM_MODEL_STRONG),
                 llm,
                 pricing,
                 recorder,
@@ -449,6 +455,7 @@ class LLMProvider(Provider):
                 _tier_models(
                     _required(llm.LLM_FALLBACK_MODEL, "LLM_FALLBACK_MODEL"),
                     llm.LLM_FALLBACK_MODEL_FAST,
+                    llm.LLM_FALLBACK_MODEL_STRONG,
                 ),
                 llm,
                 pricing,

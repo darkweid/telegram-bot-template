@@ -82,7 +82,7 @@ def summary_json(points: list[str]) -> str:
 
 
 MODELS = {
-    ModelTier.STRONG: "google/gemini-3.8-flash",
+    ModelTier.MEDIUM: "google/gemini-3.8-flash",
     ModelTier.FAST: "google/gemini-3.5-flash-lite",
 }
 

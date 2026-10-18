@@ -23,7 +23,7 @@ from tests.helpers.llm_bodies import openrouter_completion, openrouter_tool_call
 from tests.helpers.llm_server import ScriptedLLMServer
 
 MODELS = {
-    ModelTier.STRONG: "anthropic/claude-sonnet-5.5",
+    ModelTier.MEDIUM: "anthropic/claude-sonnet-5.5",
     ModelTier.FAST: "anthropic/claude-haiku-5.5",
 }
 REASONING: list[JsonValue] = [

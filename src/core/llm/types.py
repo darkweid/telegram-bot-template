@@ -130,7 +130,8 @@ class LLMRequest:
 
     `purpose` names the caller in llm_usage and in the call's log line: a
     domain constant such as NOTE_SUMMARY_PURPOSE, never text a user typed.
-    `model` None takes the configured model of `tier`; a model named here is
+    `model` None takes the configured model of `tier` (MEDIUM, LLM_MODEL, by
+    default); a model named here is
     the primary vendor's id and is dropped on a fallback. `temperature` None
     sends none; claude-sonnet-5-5 and claude-haiku-5-5 reject any value but
     their default. `cache_system` asks the provider to cache the system prompt
@@ -148,7 +149,7 @@ class LLMRequest:
     cache_system: bool = False
     tools: Sequence[LLMTool] = ()
     tool_choice: Literal["auto", "none"] = "auto"
-    tier: ModelTier = ModelTier.STRONG
+    tier: ModelTier = ModelTier.MEDIUM
     effort: Literal["low", "medium", "high"] | None = None
 
     def __post_init__(self) -> None:

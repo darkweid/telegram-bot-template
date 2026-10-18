@@ -30,17 +30,23 @@ class ModelPrice(BaseModel):
     cache_read_per_mtok: Decimal = Field(ge=0)
 
 
-# Anthropic list prices, checked 2026-10-14. claude-haiku-5-5 has two rate
+# Anthropic list prices, checked 2026-10-18. claude-haiku-5-5 has two rate
 # cards split at a 100K-token prompt; this is the shorter-prompt card, the one
 # a chat bot's requests fall under, and a longer prompt is undercounted.
 # OpenRouter reports the cost of each call itself and needs no entry here.
 PRICES: Mapping[str, ModelPrice] = MappingProxyType(
     {
+        "claude-opus-5-5": ModelPrice(
+            input_per_mtok=Decimal("4.00"),
+            output_per_mtok=Decimal("20.00"),
+            cache_write_per_mtok=Decimal("5.00"),
+            cache_read_per_mtok=Decimal("0.20"),
+        ),
         "claude-sonnet-5-5": ModelPrice(
             input_per_mtok=Decimal("2.00"),
             output_per_mtok=Decimal("10.00"),
             cache_write_per_mtok=Decimal("2.50"),
-            cache_read_per_mtok=Decimal("0.20"),
+            cache_read_per_mtok=Decimal("0.10"),
         ),
         "claude-haiku-5-5": ModelPrice(
             input_per_mtok=Decimal("0.10"),

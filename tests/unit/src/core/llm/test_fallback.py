@@ -230,7 +230,7 @@ async def test_a_failed_primary_and_the_answering_fallback_are_two_rows() -> Non
             recorder,
             provider=LLMProviderName.ANTHROPIC,
             models={
-                ModelTier.STRONG: "claude-sonnet-5-5",
+                ModelTier.MEDIUM: "claude-sonnet-5-5",
                 ModelTier.FAST: "claude-sonnet-5-5",
             },
         ),
@@ -239,7 +239,7 @@ async def test_a_failed_primary_and_the_answering_fallback_are_two_rows() -> Non
             recorder,
             provider=LLMProviderName.OPENROUTER,
             models={
-                ModelTier.STRONG: FALLBACK_MODEL,
+                ModelTier.MEDIUM: FALLBACK_MODEL,
                 ModelTier.FAST: FALLBACK_MODEL,
             },
         ),
@@ -305,7 +305,7 @@ async def test_a_switch_mid_tool_loop_sends_the_history_without_the_primarys_blo
     openrouter_server.reply(openrouter_completion("Rice: found."))
     primary = AnthropicLLMClient(
         api_key="sk-ant-not-real",
-        models={ModelTier.STRONG: "claude-sonnet-5-5"},
+        models={ModelTier.MEDIUM: "claude-sonnet-5-5"},
         pricing=PricingTable(),
         timeout_seconds=7.0,
         max_retries=0,
@@ -313,7 +313,7 @@ async def test_a_switch_mid_tool_loop_sends_the_history_without_the_primarys_blo
     )
     fallback = OpenRouterLLMClient(
         api_key="sk-or-not-real",
-        models={ModelTier.STRONG: FALLBACK_MODEL},
+        models={ModelTier.MEDIUM: FALLBACK_MODEL},
         app_url="",
         app_title="",
         timeout_seconds=7.0,
