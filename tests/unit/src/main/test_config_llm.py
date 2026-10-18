@@ -40,6 +40,34 @@ def test_an_empty_provider_in_env_means_off(monkeypatch: pytest.MonkeyPatch) -> 
     assert _llm().LLM_PROVIDER is None
 
 
+def test_an_empty_effort_key_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`LLM_EFFORT_MEDIUM=` in .env leaves the model's own default; read as an
+    invalid effort it would stop the bot instead."""
+    for key in ("LLM_EFFORT_FAST", "LLM_EFFORT_MEDIUM", "LLM_EFFORT_STRONG"):
+        monkeypatch.setenv(key, "")
+
+    config = _llm()
+
+    assert config.LLM_EFFORT_FAST is None
+    assert config.LLM_EFFORT_MEDIUM is None
+    assert config.LLM_EFFORT_STRONG is None
+
+
+def test_an_effort_key_takes_a_known_effort(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_EFFORT_STRONG", "high")
+
+    assert _llm().LLM_EFFORT_STRONG == "high"
+
+
+def test_an_uppercase_effort_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The providers take the lowercase names only; a value they would refuse
+    stops startup by its key instead of failing every call of the tier."""
+    monkeypatch.setenv("LLM_EFFORT_MEDIUM", "LOW")
+
+    with pytest.raises(ValidationError, match="LLM_EFFORT_MEDIUM"):
+        _llm()
+
+
 def test_the_test_env_keeps_llm_off(settings: Config) -> None:
     """A test that reached a real provider would spend money and depend on
     the network."""

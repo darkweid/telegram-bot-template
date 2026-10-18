@@ -159,6 +159,9 @@ The layer itself is described in [the LLM guide](llm.md).
 | `LLM_FALLBACK_MODEL` | empty | Model of the fallback provider; required with it. |
 | `LLM_FALLBACK_MODEL_FAST` | empty | The fallback's model for `ModelTier.FAST`, very simple calls only; empty means `LLM_FALLBACK_MODEL`. |
 | `LLM_FALLBACK_MODEL_STRONG` | empty | The fallback's model for `ModelTier.STRONG`; empty means `LLM_FALLBACK_MODEL`. |
+| `LLM_EFFORT_FAST` | empty | Reasoning effort of `ModelTier.FAST` requests on either provider: `low`, `medium` or `high`, lowercase; any other value stops startup. Empty leaves the model's own default; a request's own `effort` replaces it. |
+| `LLM_EFFORT_MEDIUM` | empty | The same for `ModelTier.MEDIUM`, the default tier. |
+| `LLM_EFFORT_STRONG` | empty | The same for `ModelTier.STRONG`. |
 | `ANTHROPIC_API_KEY` | empty | Required when Anthropic is the primary or the fallback. |
 | `OPENROUTER_API_KEY` | empty | Required when OpenRouter is the primary or the fallback, or when `TRANSCRIBE_MODEL` is set. |
 | `OPENROUTER_APP_URL` | empty | Public URL OpenRouter credits the calls to (`HTTP-Referer`); printable ASCII, blank sends nothing. |

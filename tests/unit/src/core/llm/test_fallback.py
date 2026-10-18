@@ -129,6 +129,19 @@ async def test_the_fallback_answers_with_its_own_model() -> None:
     assert (sent.purpose, sent.messages) == (REQUEST.purpose, REQUEST.messages)
 
 
+async def test_the_fallback_keeps_the_tier_and_the_requests_effort() -> None:
+    """Effort is no vendor's id: the fallback resolves the tier's effort from
+    its own configuration, and an effort the request named still applies."""
+    client, primary, fallback = _client()
+    primary.queue(LLMUnavailable("down", provider=LLMProviderName.ANTHROPIC))
+    fallback.queue(_fallback_answer())
+
+    await client.complete(replace(REQUEST, tier=ModelTier.STRONG, effort="high"))
+
+    [sent] = fallback.calls
+    assert (sent.tier, sent.effort) == (ModelTier.STRONG, "high")
+
+
 @pytest.mark.parametrize("error_type", [LLMRefused, LLMOutputError])
 async def test_a_failure_of_the_request_is_not_sent_elsewhere(
     error_type: type[LLMError],

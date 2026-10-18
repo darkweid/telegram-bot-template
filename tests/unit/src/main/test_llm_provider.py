@@ -20,8 +20,8 @@ from src.core.llm.types import LLMMessage, LLMRequest, LLMUsage
 from src.core.llm.usage.pricing import PricingTable
 from src.core.llm.usage.recording import LLMUsageRecorder, RecordingLLMClient
 from src.core.llm.usage.repository import LLMUsageRepository
-from src.main.config import Config
-from src.main.di import _tier_models, build_container
+from src.main.config import Config, LLMConfig
+from src.main.di import _tier_efforts, _tier_models, build_container
 from tests.fakes.llm import FakeLLMClient
 from tests.fakes.telegram import FakeTelegramSession
 from tests.helpers.llm import record_closing, with_llm
@@ -154,6 +154,29 @@ async def test_each_tier_takes_its_own_model(settings: Config, i18n: I18n) -> No
         await container.close()
 
 
+async def test_both_providers_get_the_configured_effort_of_each_tier(
+    settings: Config, i18n: I18n
+) -> None:
+    """Effort is a property of the work, not of the vendor: the fallback
+    answers a tier with the same effort the primary would have used."""
+    config = with_llm(
+        settings, **WITH_FALLBACK, LLM_EFFORT_FAST="low", LLM_EFFORT_STRONG="high"
+    )
+    container = build_container(config, SessionOnly(FakeTelegramSession(), i18n))
+    try:
+        client = await container.get(LLMClient)
+        assert isinstance(client, FallbackLLMClient)
+        assert isinstance(client.primary, RecordingLLMClient)
+        assert isinstance(client.primary.inner, AnthropicLLMClient)
+        assert isinstance(client.fallback, RecordingLLMClient)
+        assert isinstance(client.fallback.inner, OpenRouterLLMClient)
+        expected = {ModelTier.FAST: "low", ModelTier.STRONG: "high"}
+        assert dict(client.primary.inner._efforts) == expected
+        assert dict(client.fallback.inner._efforts) == expected
+    finally:
+        await container.close()
+
+
 async def test_one_price_table_with_the_overrides_serves_the_adapter(
     settings: Config, i18n: I18n
 ) -> None:
@@ -242,6 +265,22 @@ def test_the_tier_mapping_is_read_only() -> None:
     models = _tier_models("a", "b", "c")
     with pytest.raises(TypeError):
         models[ModelTier.FAST] = "d"  # type: ignore[index]
+
+
+def test_only_configured_efforts_enter_the_mapping() -> None:
+    """A tier missing from the mapping keeps the model's own default, so an
+    unset key must not appear as None."""
+    llm = LLMConfig(_env_file=None, LLM_EFFORT_MEDIUM="medium")
+
+    assert dict(_tier_efforts(llm)) == {ModelTier.MEDIUM: "medium"}
+
+
+def test_the_effort_mapping_is_read_only() -> None:
+    """Both adapters share one mapping; a write would change the effort of
+    every later call."""
+    efforts = _tier_efforts(LLMConfig(_env_file=None))
+    with pytest.raises(TypeError):
+        efforts[ModelTier.FAST] = "low"  # type: ignore[index]
 
 
 TRANSCRIBER = {

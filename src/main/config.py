@@ -17,6 +17,7 @@ from pydantic import (
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from src.core.llm.enums import LLMProviderName
+from src.core.llm.types import Effort
 from src.core.llm.usage.pricing import ModelPrice
 from src.core.locales import SUPPORTED_LOCALES
 
@@ -386,6 +387,11 @@ class LLMConfig(BaseSettings):
     # The fallback's model of ModelTier.STRONG requests; empty means
     # LLM_FALLBACK_MODEL.
     LLM_FALLBACK_MODEL_STRONG: str = ""
+    # Reasoning effort per tier, the same for both providers: low, medium or
+    # high. Empty leaves the model's own default; a request may name its own.
+    LLM_EFFORT_FAST: Effort | None = None
+    LLM_EFFORT_MEDIUM: Effort | None = None
+    LLM_EFFORT_STRONG: Effort | None = None
     ANTHROPIC_API_KEY: SecretStr = SecretStr("")
     OPENROUTER_API_KEY: SecretStr = SecretStr("")
     # OpenRouter's attribution headers (HTTP-Referer, X-Title); blank sends none.
@@ -419,6 +425,15 @@ class LLMConfig(BaseSettings):
     @classmethod
     def empty_provider_is_none(cls, value: object) -> object:
         # `LLM_PROVIDER=` in .env means "off", not an invalid provider name.
+        return None if value == "" else value
+
+    @field_validator(
+        "LLM_EFFORT_FAST", "LLM_EFFORT_MEDIUM", "LLM_EFFORT_STRONG", mode="before"
+    )
+    @classmethod
+    def empty_effort_is_none(cls, value: object) -> object:
+        # `LLM_EFFORT_MEDIUM=` in .env means the model's default, not an
+        # invalid effort.
         return None if value == "" else value
 
     @field_validator("LLM_PRICING_OVERRIDES", mode="before")

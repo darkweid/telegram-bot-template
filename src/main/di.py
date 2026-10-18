@@ -55,6 +55,7 @@ from src.core.llm.speech.disabled import DisabledTranscriber
 from src.core.llm.speech.interface import Transcriber
 from src.core.llm.speech.openrouter import OpenRouterTranscriber
 from src.core.llm.speech.recording import RecordingTranscriber
+from src.core.llm.types import Effort
 from src.core.llm.usage.pricing import PricingTable
 from src.core.llm.usage.recording import LLMUsageRecorder, RecordingLLMClient
 from src.core.llm.usage.repository import LLMUsageRepository
@@ -356,6 +357,19 @@ def _tier_models(medium: str, fast: str, strong: str) -> Mapping[ModelTier, str]
     )
 
 
+def _tier_efforts(llm: LLMConfig) -> Mapping[ModelTier, Effort]:
+    # Only the tiers with an effort: a missing tier sends none and keeps the
+    # model's own default.
+    configured = {
+        ModelTier.FAST: llm.LLM_EFFORT_FAST,
+        ModelTier.MEDIUM: llm.LLM_EFFORT_MEDIUM,
+        ModelTier.STRONG: llm.LLM_EFFORT_STRONG,
+    }
+    return MappingProxyType(
+        {tier: effort for tier, effort in configured.items() if effort is not None}
+    )
+
+
 def _build_adapter(
     name: LLMProviderName,
     models: Mapping[ModelTier, str],
@@ -369,6 +383,7 @@ def _build_adapter(
                     llm.ANTHROPIC_API_KEY.get_secret_value(), "ANTHROPIC_API_KEY"
                 ),
                 models=models,
+                efforts=_tier_efforts(llm),
                 pricing=pricing,
                 timeout_seconds=llm.LLM_TIMEOUT_SECONDS,
                 max_retries=llm.LLM_MAX_RETRIES,
@@ -379,6 +394,7 @@ def _build_adapter(
                     llm.OPENROUTER_API_KEY.get_secret_value(), "OPENROUTER_API_KEY"
                 ),
                 models=models,
+                efforts=_tier_efforts(llm),
                 app_url=llm.OPENROUTER_APP_URL,
                 app_title=llm.OPENROUTER_APP_TITLE,
                 timeout_seconds=llm.LLM_TIMEOUT_SECONDS,

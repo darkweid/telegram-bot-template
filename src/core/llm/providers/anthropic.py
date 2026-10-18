@@ -3,6 +3,7 @@ from collections.abc import Mapping
 import dataclasses
 from functools import partial
 import time
+from types import MappingProxyType
 from typing import Literal, cast
 
 import anthropic
@@ -47,6 +48,7 @@ from src.core.llm.types import (
     UNKNOWN_TOOL_NAME,
     AnswerBlock,
     ContentBlock,
+    Effort,
     ImageBlock,
     LLMRequest,
     LLMResponse,
@@ -88,7 +90,8 @@ class AnthropicLLMClient:
     the price table: the API does not return one.
 
     The model is the request's own or the configured one of its tier, and the
-    call is priced by that id.
+    call is priced by that id. The effort is likewise the request's own or the
+    one `efforts` holds for its tier; a tier missing there sends none.
 
     `structured` asks for JSON through `output_config.format`, not forced
     tool use: claude-sonnet-5-5 and claude-opus-5-5 reject `tool_choice`
@@ -106,6 +109,7 @@ class AnthropicLLMClient:
         *,
         api_key: str,
         models: Mapping[ModelTier, str],
+        efforts: Mapping[ModelTier, Effort] = MappingProxyType({}),
         pricing: PricingTable,
         timeout_seconds: float,
         max_retries: int,
@@ -121,6 +125,7 @@ class AnthropicLLMClient:
             http_client=http_client,
         )
         self._models = models
+        self._efforts = efforts
         self._pricing = pricing
 
     async def aclose(self) -> None:
@@ -171,7 +176,9 @@ class AnthropicLLMClient:
         messages = _messages(request)
         tools = _tools(request)
         tool_choice = _tool_choice(request)
-        output_config = _output_config(request, output_format)
+        output_config = _output_config(
+            request.effort or self._efforts.get(request.tier), output_format
+        )
         # With the system breakpoint, a second one at the end of the history:
         # a tool loop resends all of it every step.
         cache_control: CacheControlEphemeralParam | Omit = (
@@ -458,11 +465,11 @@ def _tool_choice(request: LLMRequest) -> ToolChoiceParam | Omit:
 
 
 def _output_config(
-    request: LLMRequest, output_format: JSONOutputFormatParam | None
+    effort: Effort | None, output_format: JSONOutputFormatParam | None
 ) -> OutputConfigParam | Omit:
     config: OutputConfigParam = {}
-    if request.effort is not None:
-        config["effort"] = request.effort
+    if effort is not None:
+        config["effort"] = effort
     if output_format is not None:
         config["format"] = output_format
     return config or omit
