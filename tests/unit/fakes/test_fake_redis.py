@@ -14,3 +14,47 @@ async def test_a_failed_setex_costs_one_failure() -> None:
             await redis.setex("key", 60, "value")
     assert await redis.setex("key", 60, "value") is True
     assert await redis.get("key") == "value"
+
+
+async def test_sets_are_keys_like_any_other() -> None:
+    """Code that deletes, counts or scans keys must see a set too, as it does
+    against Redis."""
+    redis = InMemoryRedis()
+    await redis.sadd("members", 1, 2)
+    assert await redis.exists("members") == 1
+    assert (await redis.scan(match="mem*"))[1] == ["members"]
+    assert await redis.delete("members") == 1
+    assert await redis.smembers("members") == set()
+    assert await redis.exists("members") == 0
+
+
+@pytest.mark.parametrize(
+    ("prepare", "misuse"),
+    [
+        ("set", "sadd"),
+        ("set", "srem"),
+        ("set", "smembers"),
+        ("sadd", "get"),
+    ],
+)
+async def test_a_command_on_a_key_of_another_type_is_refused(
+    prepare: str, misuse: str
+) -> None:
+    """A fake that answered such a call would hide a key shared by two
+    callers, which Redis refuses with WRONGTYPE."""
+    redis = InMemoryRedis()
+    if prepare == "set":
+        await redis.set("key", "value")
+    else:
+        await redis.sadd("key", "value")
+    args = () if misuse in {"get", "smembers"} else ("value",)
+    with pytest.raises(redis_exc.ResponseError, match="^WRONGTYPE"):
+        await getattr(redis, misuse)("key", *args)
+
+
+async def test_set_replaces_a_set() -> None:
+    """SET overwrites a key of any type in Redis."""
+    redis = InMemoryRedis()
+    await redis.sadd("key", "member")
+    await redis.set("key", "value")
+    assert await redis.get("key") == "value"

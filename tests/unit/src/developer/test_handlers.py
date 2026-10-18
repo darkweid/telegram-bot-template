@@ -1,10 +1,10 @@
 from unittest.mock import AsyncMock
 
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import DeleteMyCommands, SendMessage
 from aiogram.utils.i18n import I18n
 from dishka import Provider, Scope, provide
 import pytest
-import redis.exceptions as redis_exc
 
 from src.core.locales import SUPPORTED_LOCALES
 from src.core.telegram.role_menus import RoleMenuChats
@@ -50,7 +50,7 @@ class MenuRecord(Provider):
     def __init__(self, *chat_ids: int) -> None:
         super().__init__()
         self.redis = InMemoryRedis()
-        self.menus = RoleMenuChats(self.redis)
+        self.menus = RoleMenuChats(self.redis, bot_id=1)
         self._chat_ids = chat_ids
 
     async def fill(self) -> None:
@@ -168,9 +168,7 @@ async def _reset(
 ) -> tuple[list[DeleteMyCommands], list[SendMessage]]:
     await record.fill()
     if redis_down:
-        record.redis.fail_next_commands(
-            1, error=redis_exc.OutOfMemoryError("OOM command not allowed")
-        )
+        record.redis.fail_next_commands(1)
     async with running_bot(_developer(settings), i18n, UseCases(), record) as running:
         await running.feed(build_message_update(text, user_id=user_id))
         return running.session.sent(DeleteMyCommands), running.session.sent(SendMessage)
@@ -204,7 +202,13 @@ async def test_reset_menu_keeps_a_current_member_menu(
 
 
 @pytest.mark.parametrize(
-    "text", ["/reset_menu", "/reset_menu <b>abc</b>", "/reset_menu 1_000"]
+    "text",
+    [
+        "/reset_menu",
+        "/reset_menu <b>abc</b>",
+        "/reset_menu 1_000",
+        "/reset_menu " + "1" * 23,
+    ],
 )
 async def test_reset_menu_without_a_number_shows_the_usage(
     settings: Config, i18n: I18n, text: str
@@ -243,3 +247,23 @@ async def test_reset_menu_says_when_the_record_stays(
         "Role menu of chat 7 removed. Redis is unavailable, so the chat stays "
         "on record until the next start, which removes the menu again."
     )
+
+
+async def test_reset_menu_says_when_the_chat_is_out_of_reach(
+    settings: Config, i18n: I18n
+) -> None:
+    """Telegram refused the delete, so nothing was removed and the reply must
+    not say otherwise; the record goes all the same."""
+    record = MenuRecord(7)
+    await record.fill()
+    async with running_bot(_developer(settings), i18n, UseCases(), record) as running:
+        running.session.queue(
+            DeleteMyCommands,
+            TelegramBadRequest(
+                method=DeleteMyCommands(), message="Bad Request: chat not found"
+            ),
+        )
+        await running.feed(build_message_update("/reset_menu 7", user_id=DEVELOPER))
+        [reply] = running.session.sent(SendMessage)
+    assert await record.menus.known() == set()
+    assert reply.text == "Chat 7 is out of reach; nothing to remove."

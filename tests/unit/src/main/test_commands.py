@@ -17,6 +17,7 @@ from tests.helpers.logs import captured_logs
 NOBODY = Roles(admins=frozenset(), developers=frozenset())
 ADMIN_ONLY = BotCommandSpec("admin_only", "Start the bot")
 DEVELOPER_ONLY = BotCommandSpec("developer_only", "Show help")
+BOT_ID = 123456789
 
 
 @pytest.fixture
@@ -28,7 +29,7 @@ def role_commands(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _menus() -> RoleMenuChats:
-    return RoleMenuChats(InMemoryRedis())
+    return RoleMenuChats(InMemoryRedis(), bot_id=BOT_ID)
 
 
 def _chat_calls(session: FakeTelegramSession, chat_id: int) -> list[SetMyCommands]:
@@ -189,8 +190,9 @@ async def test_a_recorded_member_gets_the_menu_and_no_delete(i18n: I18n) -> None
 
 @pytest.mark.usefixtures("role_commands")
 async def test_cleanup_runs_before_the_role_menus_are_set(i18n: I18n) -> None:
-    """Every delete comes before every set: a cleanup after the sets could
-    only ever remove a menu this start meant to keep."""
+    """The deletes all come first and are never interleaved with the sets.
+    Members are skipped by the cleanup itself, so the order is a convention
+    that keeps the calls of one start easy to read, not what protects them."""
     session = FakeTelegramSession()
     menus = _menus()
     await menus.add(7)
@@ -211,7 +213,7 @@ async def test_a_redis_failure_skips_the_cleanup_and_sets_the_menus(
     cleanup, not the role menus or the start."""
     session = FakeTelegramSession()
     redis = InMemoryRedis()
-    menus = RoleMenuChats(redis)
+    menus = RoleMenuChats(redis, bot_id=BOT_ID)
     await menus.add(7)
     redis.fail_next_commands(1)
     roles = Roles(admins=frozenset({10}), developers=frozenset())
@@ -231,7 +233,7 @@ async def test_a_redis_failure_on_add_does_not_stop_startup(i18n: I18n) -> None:
     session = FakeTelegramSession()
     redis = InMemoryRedis()
     redis.out_of_memory = True
-    menus = RoleMenuChats(redis)
+    menus = RoleMenuChats(redis, bot_id=BOT_ID)
     roles = Roles(admins=frozenset({10}), developers=frozenset())
     with captured_logs("src.core.telegram.role_menus") as records:
         await set_bot_commands(make_bot(session), i18n, roles, menus)

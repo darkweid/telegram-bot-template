@@ -2,6 +2,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
+from aiogram import Bot
 from aiogram.client.session.base import BaseSession
 from aiogram.fsm.storage.base import BaseEventIsolation, BaseStorage
 from aiogram.fsm.storage.memory import MemoryStorage, SimpleEventIsolation
@@ -102,9 +103,11 @@ class TestOverrides(SessionOnly):
         self.publisher = RecordingTaskPublisher()
         self.llm = FakeLLMClient()
         self.transcriber = FakeTranscriber()
-        # The startup cleanup reads it on every bot_runtime: without the fake
-        # the real client would dial localhost:6379.
-        self.role_menus = RoleMenuChats(InMemoryRedis())
+        # The startup cleanup reads the record on every bot_runtime: without
+        # the fake the real client would dial localhost:6379. `role_menus` is
+        # set once the container builds it, since its key needs the bot's id.
+        self.role_menus_redis = InMemoryRedis()
+        self.role_menus: RoleMenuChats | None = None
 
     @provide(override=True)
     def fsm_storage(self) -> BaseStorage:
@@ -120,7 +123,8 @@ class TestOverrides(SessionOnly):
         return InMemoryCache(JsonSerializer(), default_ttl=60, version_ttl=600)
 
     @provide(override=True)
-    def role_menu_chats(self) -> RoleMenuChats:
+    def role_menu_chats(self, bot: Bot) -> RoleMenuChats:
+        self.role_menus = RoleMenuChats(self.role_menus_redis, bot_id=bot.id)
         return self.role_menus
 
     @provide(override=True)

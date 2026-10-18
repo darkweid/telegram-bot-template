@@ -13,6 +13,11 @@ from src.developer.status import render_status
 from src.main.config import AppConfig
 from src.system.services import HealthService
 
+# ASCII digits only: int() would also take "1_000" and other scripts' digits.
+# At most 19 digits: a Telegram chat id fits a signed 64-bit integer.
+CHAT_ID = re.compile(r"-?[0-9]{1,19}")
+RESET_MENU_USAGE = "Usage: /reset_menu CHAT_ID"
+
 
 async def status(
     message: Message,
@@ -37,11 +42,6 @@ async def send_test_alert(
     await message.answer("Test alert sent. Not there? The bot log says why.")
 
 
-# ASCII digits only: int() would also take "1_000" and other scripts' digits.
-CHAT_ID = re.compile(r"-?[0-9]+")
-RESET_MENU_USAGE = "Usage: /reset_menu CHAT_ID"
-
-
 async def reset_menu(
     message: Message,
     command: CommandObject,
@@ -63,6 +63,8 @@ async def reset_menu(
             )
         case MenuReset.REMOVED:
             text = f"Role menu of chat {chat_id} removed."
+        case MenuReset.UNREACHABLE:
+            text = f"Chat {chat_id} is out of reach; nothing to remove."
         case MenuReset.RECORD_KEPT:
             text = (
                 f"Role menu of chat {chat_id} removed. Redis is unavailable, "

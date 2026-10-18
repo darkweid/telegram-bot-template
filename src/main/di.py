@@ -215,10 +215,6 @@ class RedisProvider(Provider):
         await client.aclose()
 
     @provide
-    def role_menus(self, redis: Redis) -> RoleMenuChats:
-        return RoleMenuChats(redis)
-
-    @provide
     async def tasks_client(self, redis: RedisConfig) -> AsyncIterator[TasksRedis]:
         # The task queue's database: heartbeat and queue length are read here.
         client = TasksRedis(create_redis_client(redis.tasks_dsn))
@@ -327,6 +323,11 @@ class TelegramProvider(Provider):
             session=session,
             default=_bot_defaults(),
         )
+
+    @provide
+    def role_menus(self, redis: Redis, bot: Bot) -> RoleMenuChats:
+        # Bot.id is read from the token, without a call to Telegram.
+        return RoleMenuChats(redis, bot_id=bot.id)
 
     @provide
     async def background_runner(

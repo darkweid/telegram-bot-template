@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock
+
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.methods import DeleteMyCommands
 from aiogram.types import BotCommandScopeChat
@@ -6,11 +8,11 @@ import redis.exceptions as redis_exc
 
 from src.core.locales import SUPPORTED_LOCALES
 from src.core.telegram.role_menus import (
-    ROLE_MENU_CHATS_KEY,
     MenuReset,
     RoleMenuChats,
     remove_former_member_menus,
     reset_chat_menu,
+    role_menu_chats_key,
 )
 from src.core.telegram.roles import Roles
 from tests.fakes.redis import InMemoryRedis
@@ -19,6 +21,10 @@ from tests.helpers.logs import captured_logs
 
 NOBODY = Roles(admins=frozenset(), developers=frozenset())
 LOGGER = "src.core.telegram.role_menus"
+BOT_ID = 123456789
+CHAT_NOT_FOUND = TelegramBadRequest(
+    method=DeleteMyCommands(), message="Bad Request: chat not found"
+)
 
 
 def _deleted_for(session: FakeTelegramSession, chat_id: int) -> list[DeleteMyCommands]:
@@ -31,7 +37,7 @@ def _deleted_for(session: FakeTelegramSession, chat_id: int) -> list[DeleteMyCom
 
 async def _recorded(*chat_ids: int) -> tuple[InMemoryRedis, RoleMenuChats]:
     redis = InMemoryRedis()
-    menus = RoleMenuChats(redis)
+    menus = RoleMenuChats(redis, bot_id=BOT_ID)
     for chat_id in chat_ids:
         await menus.add(chat_id)
     return redis, menus
@@ -51,7 +57,7 @@ async def test_a_former_member_loses_the_menu_on_every_language() -> None:
     ]
     assert await menus.known() == set()
     assert [(r.levelname, r.getMessage()) for r in records] == [
-        ("INFO", "Role menu removed chat_id=7 source=startup")
+        ("INFO", "Role menu removed chat_id=7 source=startup reached=True")
     ]
 
 
@@ -72,9 +78,7 @@ async def test_a_current_member_keeps_the_menu() -> None:
         TelegramForbiddenError(
             method=DeleteMyCommands(), message="Forbidden: bot was blocked by the user"
         ),
-        TelegramBadRequest(
-            method=DeleteMyCommands(), message="Bad Request: chat not found"
-        ),
+        CHAT_NOT_FOUND,
     ],
 )
 async def test_a_former_member_who_blocked_the_bot_is_forgotten(
@@ -85,9 +89,13 @@ async def test_a_former_member_who_blocked_the_bot_is_forgotten(
     session = FakeTelegramSession()
     session.queue(DeleteMyCommands, error)
     _, menus = await _recorded(7)
-    await remove_former_member_menus(make_bot(session), menus, NOBODY)
+    with captured_logs(LOGGER) as records:
+        await remove_former_member_menus(make_bot(session), menus, NOBODY)
     assert len(_deleted_for(session, 7)) == 1
     assert await menus.known() == set()
+    assert [r.getMessage() for r in records] == [
+        "Role menu removed chat_id=7 source=startup reached=False"
+    ]
 
 
 async def test_any_other_rejection_of_the_delete_fails() -> None:
@@ -119,20 +127,58 @@ async def test_a_redis_outage_reads_as_nothing_recorded() -> None:
     assert await menus.known() == {7}
 
 
-async def test_a_redis_bug_is_not_swallowed() -> None:
+async def test_a_failed_discard_at_startup_keeps_the_id_and_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The menu is already gone in Telegram; a lost SREM only means the next
+    start deletes it once more, which must not cost this start."""
+    session = FakeTelegramSession()
+    redis, menus = await _recorded(7)
+    # SMEMBERS answers; only the SREM after the delete hits the outage.
+    monkeypatch.setattr(
+        redis, "srem", AsyncMock(side_effect=redis_exc.ConnectionError("down"))
+    )
+    with captured_logs(LOGGER) as records:
+        await remove_former_member_menus(make_bot(session), menus, NOBODY)
+    assert len(_deleted_for(session, 7)) == 1 + len(SUPPORTED_LOCALES)
+    assert await menus.known() == {7}
+    assert [(r.levelname, r.args[:2]) for r in records] == [
+        ("WARNING", ("discard", "ConnectionError")),
+        ("INFO", (7, "startup")),
+    ]
+
+
+@pytest.mark.parametrize("operation", ["known", "add", "discard"])
+async def test_a_redis_bug_is_not_swallowed(operation: str) -> None:
     """Only an outage fails open; any other RedisError is a programming error
     that must surface instead of passing for an empty record."""
     redis, menus = await _recorded()
     redis.fail_next_commands(1, error=redis_exc.ResponseError("WRONGTYPE"))
+    call = getattr(menus, operation)
     with pytest.raises(redis_exc.ResponseError):
-        await menus.known()
+        await (call() if operation == "known" else call(7))
 
 
 async def test_ids_are_stored_as_one_set_under_the_documented_key() -> None:
     """The key is named in the guides for whoever inspects or clears it by
     hand."""
     redis, _ = await _recorded(10, 20)
-    assert await redis.smembers(ROLE_MENU_CHATS_KEY) == {"10", "20"}
+    assert role_menu_chats_key(BOT_ID) == f"bot:{BOT_ID}:role_menu_chats"
+    assert await redis.smembers(f"bot:{BOT_ID}:role_menu_chats") == {"10", "20"}
+
+
+async def test_two_bots_sharing_a_redis_keep_separate_records() -> None:
+    """Bots started from the template often share one Redis; a shared record
+    would let one bot's cleanup remove the other's members."""
+    redis = InMemoryRedis()
+    first = RoleMenuChats(redis, bot_id=1)
+    second = RoleMenuChats(redis, bot_id=2)
+    await first.add(10)
+    await second.add(20)
+    assert await first.known() == {10}
+    assert await second.known() == {20}
+    await second.discard(10)
+    assert await first.known() == {10}
 
 
 async def test_reset_chat_menu_keeps_a_member() -> None:
@@ -158,7 +204,7 @@ async def test_reset_chat_menu_removes_a_former_member() -> None:
     assert len(_deleted_for(session, 7)) == 1 + len(SUPPORTED_LOCALES)
     assert await menus.known() == set()
     assert [r.getMessage() for r in records] == [
-        "Role menu removed chat_id=7 source=command"
+        "Role menu removed chat_id=7 source=command reached=True"
     ]
 
 
@@ -167,8 +213,23 @@ async def test_reset_chat_menu_reports_a_record_it_could_not_drop() -> None:
     and the next start removes the menu once more, which is harmless."""
     session = FakeTelegramSession()
     redis, menus = await _recorded(7)
-    redis.fail_next_commands(1, error=redis_exc.OutOfMemoryError("OOM"))
+    redis.fail_next_commands(1)
     outcome = await reset_chat_menu(make_bot(session), menus, NOBODY, 7)
     assert outcome is MenuReset.RECORD_KEPT
     assert len(_deleted_for(session, 7)) == 1 + len(SUPPORTED_LOCALES)
     assert await menus.known() == {7}
+
+
+async def test_reset_chat_menu_names_an_unreachable_chat() -> None:
+    """Saying "removed" for a chat Telegram refused would claim a change that
+    did not happen; the record goes all the same, since nobody sees that menu."""
+    session = FakeTelegramSession()
+    session.queue(DeleteMyCommands, CHAT_NOT_FOUND)
+    _, menus = await _recorded(7)
+    with captured_logs(LOGGER) as records:
+        outcome = await reset_chat_menu(make_bot(session), menus, NOBODY, 7)
+    assert outcome is MenuReset.UNREACHABLE
+    assert await menus.known() == set()
+    assert [r.getMessage() for r in records] == [
+        "Role menu removed chat_id=7 source=command reached=False"
+    ]
