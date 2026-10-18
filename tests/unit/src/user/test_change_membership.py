@@ -1,3 +1,4 @@
+import logging
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,6 +14,7 @@ from src.user.schemas import TelegramProfile, UserProfile
 from src.user.usecases.change_membership import ChangeMembershipUseCase
 from tests.factories.users import build_cache, build_user_model, build_user_snapshot
 from tests.fakes.db import FakeAsyncSession
+from tests.helpers.logs import captured_logs
 
 PROFILE = TelegramProfile(
     id=1, first_name="Ann", username=None, last_name=None, language_code=None
@@ -124,3 +126,25 @@ async def test_a_known_user_rejoining_is_not_registered_again(
     )
     await _use_case(session, users).execute(PROFILE, is_member=True)
     assert published == []
+
+
+@pytest.mark.parametrize("is_member", [True, False])
+async def test_a_membership_change_logs_ids_only(is_member: bool) -> None:
+    """The outcome line names the user by id; their name and username are
+    personal data."""
+    profile = TelegramProfile(
+        id=1,
+        first_name="SECRET-ARG-7731",
+        username="SECRET-ARG-7731",
+        last_name="SECRET-ARG-7731",
+        language_code=None,
+    )
+    session, users = FakeAsyncSession(), AsyncMock(spec=UserRepository)
+    with captured_logs("src.user.usecases.change_membership") as records:
+        await _use_case(session, users).execute(profile, is_member=is_member)
+    [record] = records
+    assert (record.levelno, record.getMessage()) == (
+        logging.INFO,
+        f"Membership changed user_id=1 is_member={is_member}",
+    )
+    assert all("SECRET-ARG-7731" not in str(arg) for arg in record.args or ())

@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+import logging
 from unittest.mock import AsyncMock
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from src.core.database.uow import SQLAlchemyUnitOfWork
 from src.core.outbox.models import OutboxMessage
 from src.user.repositories import UserRepository
 from tests.fakes.db import FakeAsyncSession
+from tests.helpers.logs import captured_logs
 
 ADMIN = 1
 NOW = datetime(2026, 1, 1, 12, tzinfo=UTC)
@@ -88,3 +90,13 @@ async def test_a_second_broadcast_is_refused(locked: bool, active: bool) -> None
         await _start(session, broadcasts, _users(5))
     broadcasts.create.assert_not_awaited()
     session.commit.assert_not_awaited()
+
+
+async def test_a_started_broadcast_logs_one_outcome_line() -> None:
+    """A broadcast reaches every user: its start leaves one INFO line with
+    its id and how many it goes to."""
+    with captured_logs("src.broadcast.usecases.start_broadcast") as records:
+        broadcast_id = await _start(FakeAsyncSession(), _broadcasts(), _users(5))
+    assert [(r.levelno, r.getMessage()) for r in records] == [
+        (logging.INFO, f"Broadcast started broadcast_id={broadcast_id} recipients=5")
+    ]
