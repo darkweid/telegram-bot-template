@@ -1,8 +1,11 @@
 from uuid import UUID
 
+from loggers import get_logger
 from src.core.database.uow import SQLAlchemyUnitOfWork
 from src.note.exceptions import NoteNotFoundError
 from src.note.repositories import NoteRepository
+
+logger = get_logger(__name__)
 
 
 class DeleteNoteUseCase:
@@ -18,3 +21,4 @@ class DeleteNoteUseCase:
             if deleted is None:
                 raise NoteNotFoundError()
             await uow.commit()
+        logger.info("Note deleted note_id=%s user_id=%s", note_id, user_id)

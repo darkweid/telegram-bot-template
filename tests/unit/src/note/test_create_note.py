@@ -1,3 +1,4 @@
+import logging
 from unittest.mock import AsyncMock
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from src.note.models import NOTE_TEXT_MAX_LENGTH
 from src.note.repositories import NoteRepository
 from src.note.usecases.create_note import CreateNoteUseCase
 from tests.fakes.db import FakeAsyncSession
+from tests.helpers.logs import captured_logs
 
 
 @pytest.fixture
@@ -67,3 +69,16 @@ async def test_a_refused_note_publishes_nothing(
     with pytest.raises(EmptyNoteError):
         await _use_case(session, notes).execute(7, "   ")
     assert published == []
+
+
+async def test_a_created_note_logs_ids_without_its_text() -> None:
+    """The outcome line tells a developer a note exists; the note itself is
+    user data and stays out of the logs."""
+    session, notes = FakeAsyncSession(), AsyncMock(spec=NoteRepository)
+    with captured_logs("src.note.usecases.create_note") as records:
+        note_id = await _use_case(session, notes).execute(7, "SECRET-ARG-7731")
+    [record] = records
+    assert record.levelno == logging.INFO
+    assert record.getMessage() == f"Note created note_id={note_id} user_id=7"
+    assert "SECRET-ARG-7731" not in record.getMessage()
+    assert all("SECRET-ARG-7731" not in str(arg) for arg in record.args or ())

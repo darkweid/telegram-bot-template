@@ -2,11 +2,14 @@ from uuid import UUID
 
 import uuid6
 
+from loggers import get_logger
 from src.core.database.uow import SQLAlchemyUnitOfWork
 from src.core.events.schemas import Actor
 from src.note.events import NoteCreated
 from src.note.repositories import NoteRepository
 from src.note.services import check_note_text
+
+logger = get_logger(__name__)
 
 
 class CreateNoteUseCase:
@@ -28,4 +31,5 @@ class CreateNoteUseCase:
                 NoteCreated(note_id=note_id, user_id=user_id),
             )
             await uow.commit()
+        logger.info("Note created note_id=%s user_id=%s", note_id, user_id)
         return note_id
