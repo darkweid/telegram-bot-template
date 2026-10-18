@@ -15,9 +15,6 @@ class UpdateContextMiddleware(BaseMiddleware):
 
     It runs inside aiogram's FSM middleware, which holds the event-isolation
     lock, so the budget covers every sleep made under the lock.
-
-    No timing here: aiogram's dispatcher already logs every update with its
-    duration ("Update id=... is handled. Duration ... ms").
     """
 
     async def __call__(

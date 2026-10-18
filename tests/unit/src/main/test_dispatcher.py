@@ -19,6 +19,10 @@ from src.core.telegram.middlewares.callback_answer import (
 )
 from src.core.telegram.middlewares.throttling import ThrottlingMiddleware
 from src.core.telegram.middlewares.update_context import UpdateContextMiddleware
+from src.core.telegram.middlewares.update_log import (
+    HandlerNameMiddleware,
+    UpdateLogMiddleware,
+)
 from src.core.telegram.roles import Roles
 from src.main.config import Config
 from src.main.dispatcher import create_dispatcher
@@ -40,17 +44,20 @@ async def test_middlewares_run_in_the_documented_order(
             UserContextMiddleware,
             FSMContextMiddleware,
             UpdateContextMiddleware,
+            UpdateLogMiddleware,
             ContainerMiddleware,
             UserMiddleware,
             UserLocaleMiddleware,
             BanMiddleware,
         ]
         assert [type(m) for m in running.dp.callback_query.middleware] == [
+            HandlerNameMiddleware,
             SkipAwareCallbackAnswerMiddleware,
             ThrottlingMiddleware,
         ]
         assert [type(m) for m in running.dp.message.middleware] == [
-            ThrottlingMiddleware
+            HandlerNameMiddleware,
+            ThrottlingMiddleware,
         ]
         assert isinstance(running.dp.fsm.storage, MemoryStorage)
 
