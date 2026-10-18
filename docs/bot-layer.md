@@ -47,23 +47,30 @@ The order matters; it is set in `create_dispatcher`. Outer middlewares on
 
 1. `UpdateContextMiddleware` binds the update id, its type and the user id for
    every log line and Sentry event, and opens the update's flood-wait budget.
-2. dishka's `ContainerMiddleware` opens the update's REQUEST scope, which the
+2. `UpdateLogMiddleware` (`src/core/telegram/middlewares/update_log.py`)
+   writes one DEBUG line per update: its id and type, the handler that took
+   it, the outcome (`ok`, `unhandled` or the error class, which it re-raises)
+   and the duration. Below DEBUG it does nothing, not even a clock read.
+3. dishka's `ContainerMiddleware` opens the update's REQUEST scope, which the
    middlewares below and the handler share.
-3. `UserMiddleware` (`src/user/middlewares.py`) stores the sender of a private
+4. `UserMiddleware` (`src/user/middlewares.py`) stores the sender of a private
    chat and puts the stored user into `data["user"]`. It reads the user's
    snapshot from the cache and goes to the database only when the snapshot is
    missing or `needs_write` (`src/user/services.py`) says the row is due: the
    profile changed, the user was marked unreachable, or the row was last
    written more than `USER_TOUCH_INTERVAL_SECONDS` ago. It skips bots, groups,
    channels and `my_chat_member` updates.
-4. `UserLocaleMiddleware` picks the reply language (see
+5. `UserLocaleMiddleware` picks the reply language (see
    [marking strings](i18n.md#marking-strings)).
-5. `BanMiddleware` drops a banned user's updates without an answer, unless
+6. `BanMiddleware` drops a banned user's updates without an answer, unless
    the user holds a role. Only updates that carry a stored user are checked,
    so a router for groups or inline queries checks `is_banned` itself.
 
 Inner middlewares run only around a handler that matched:
 
+- `HandlerNameMiddleware` first on every observer, so the update line names
+  the handler (its own `__qualname__`, which dishka's wrapper keeps) even when
+  a later inner middleware stops the update.
 - `SkipAwareCallbackAnswerMiddleware` on `dp.callback_query` answers every
   callback query, so the button's spinner stops even when the handler fails.
   A handler can still set `callback_answer.text`.

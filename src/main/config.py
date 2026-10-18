@@ -370,13 +370,15 @@ class LLMConfig(BaseSettings):
     LLM_PROVIDER: LLMProviderName | None = None
     # Anthropic ids as they are; OpenRouter ids are "<vendor>/<model>".
     LLM_MODEL: str = "claude-sonnet-5-5"
-    # The model of ModelTier.FAST requests; empty means LLM_MODEL.
+    # The model of ModelTier.FAST requests, only very simple calls: a short
+    # classification or parse with no tools and nothing stored. Empty means
+    # LLM_MODEL.
     LLM_MODEL_FAST: str = ""
     # Takes over when the primary is unavailable, times out or is rate limited.
     LLM_FALLBACK_PROVIDER: LLMProviderName | None = None
     LLM_FALLBACK_MODEL: str = ""
-    # The fallback's model of ModelTier.FAST requests; empty means
-    # LLM_FALLBACK_MODEL.
+    # The fallback's model of ModelTier.FAST requests (very simple calls only);
+    # empty means LLM_FALLBACK_MODEL.
     LLM_FALLBACK_MODEL_FAST: str = ""
     ANTHROPIC_API_KEY: SecretStr = SecretStr("")
     OPENROUTER_API_KEY: SecretStr = SecretStr("")

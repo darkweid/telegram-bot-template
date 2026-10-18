@@ -65,7 +65,9 @@ answer as the next request's history needs it. An `LLMRequest` carries:
   the other vendors cache repeated prefixes on their own);
 - `tier` - `ModelTier.STRONG` (default) or `ModelTier.FAST`: the domain names
   the kind of work, the configuration names the model (`LLM_MODEL`,
-  `LLM_MODEL_FAST`). A fallback keeps the tier and takes its own model of it;
+  `LLM_MODEL_FAST`); `FAST` only for very simple calls (see
+  [model tiers](#model-tiers)). A fallback keeps the tier and takes its own
+  model of it;
 - `effort` - `low`, `medium` or `high`, how hard the model reasons; None
   leaves the model's default. Anthropic gets it in `output_config`,
   OpenRouter as `reasoning.effort`. Keep it fixed across the calls of one
@@ -129,8 +131,10 @@ response = await self._llm.structured(request, NoteSummary)
 
 A request names the kind of work with `tier`, not a model id.
 `ModelTier.STRONG` is the default and uses `LLM_MODEL`; `ModelTier.FAST`
-uses `LLM_MODEL_FAST` and suits cheap, frequent calls such as routing or
-short parsing. An empty `LLM_MODEL_FAST` means the strong model of the same
+uses `LLM_MODEL_FAST`, only for very simple calls: a short classification or
+parse with no tools and nothing that gets stored. An agent loop, an estimate
+and anything that writes go to a stronger tier: a small model in a tool loop
+repeats itself and invents arguments. An empty `LLM_MODEL_FAST` means the strong model of the same
 provider. Each `llm_usage` row stores the model: the one that answered, or
 the one asked for when the call failed. `/stats` groups spending by purpose
 and by user, not by model or tier.
@@ -202,7 +206,8 @@ if response.stop == "tool_use":
 ```
 
 A tool call cut at `max_tokens` raises `LLMOutputError`: its arguments are
-incomplete. Models that reason spend output tokens on it, so a request with
+incomplete. Its `detail` names the tool (`tool call cut at max_tokens:
+tool=lookup`), or `<unknown>` when the request did not offer that name. Models that reason spend output tokens on it, so a request with
 tools needs a `max_tokens` well above the longest answer. `structured()`
 takes no tools and refuses a request that has them with `ValueError`.
 A call whose arguments are not a JSON object raises `LLMUnavailable`, which
@@ -274,7 +279,12 @@ stored data.
 Each run logs one line, however it ends: purpose, steps, outcome (the stop,
 or the class of the exception that ended it, a cancel included), the tools
 called with their counts, whether a tool wrote, and the cost; never the
-prompt, the arguments or the answers.
+prompt, the arguments or the answers. At `LOG_LEVEL=DEBUG` each model answer
+adds an `Agent step` line (stop, tokens, the tools called) and each tool that
+succeeded a `Tool <name> ok` line (duration, whether it wrote or ended the
+run). Arguments a tool's model refuses and a call to a tool that does not
+exist are logged at INFO with the tool's name and the error count only; an
+unknown name is logged as `<unknown>`, since it is model output.
 
 A run takes seconds: start it in [background work](bot-layer.md#background-work),
 never in the handler. `tests/unit/src/core/test_agent_in_background.py` is
@@ -357,7 +367,9 @@ least 30, the longest period `/stats` reports), in batches of 1000.
 
 **What reaches the logs.** Prompts and answers are user data and are never
 logged. Each call logs one line: provider, model, purpose, outcome, token
-counts, cost and latency. `llm_usage` stores counts only. `LLM_LOG_CONTENT=true`
+counts, cost and latency. At `LOG_LEVEL=DEBUG` an `LLM call` line before the
+call names its purpose, provider, model and tier, so a call that hangs still
+leaves a trace. `llm_usage` stores counts only. `LLM_LOG_CONTENT=true`
 also logs the prompt and the answer (the error class of a failed call) for
 local debugging. The bot refuses to start with it unless `DEBUG=true`, which
 turns Sentry off: every log line becomes a Sentry breadcrumb, and the logged
