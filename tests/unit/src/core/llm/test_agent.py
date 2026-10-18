@@ -1,5 +1,6 @@
 import asyncio
 from decimal import Decimal
+import logging
 
 from pydantic import BaseModel
 import pytest
@@ -132,6 +133,23 @@ class HangingClient(FakeLLMClient):
             self.cancelled = True
             raise
         raise AssertionError("unreachable")
+
+
+def _info(records: list[logging.LogRecord]) -> list[logging.LogRecord]:
+    """The INFO and higher records: what production on INFO writes."""
+    return [record for record in records if record.levelno >= logging.INFO]
+
+
+def _debug(records: list[logging.LogRecord]) -> list[str]:
+    return [r.getMessage() for r in records if r.levelno == logging.DEBUG]
+
+
+def _leaks(records: list[logging.LogRecord], secret: str) -> bool:
+    return any(
+        secret in record.getMessage()
+        or any(secret in str(arg) for arg in record.args or ())
+        for record in records
+    )
 
 
 def _results(message: LLMMessage) -> list[ToolResultBlock]:
@@ -332,7 +350,7 @@ async def test_any_other_tool_error_ends_the_run() -> None:
                 max_steps=5,
                 deadline_seconds=5,
             )
-    [record] = records
+    [record] = _info(records)
     line = record.getMessage()
     assert "stop=ZeroDivisionError" in line and "tools=raises:1" in line
     assert "steps=1" in line and "secret" not in line
@@ -352,7 +370,7 @@ async def test_a_failing_on_step_still_logs_the_run() -> None:
             await run_agent(
                 llm, BASE, [Lookup()], max_steps=5, deadline_seconds=5, on_step=on_step
             )
-    [record] = records
+    [record] = _info(records)
     assert "steps=1 stop=ZeroDivisionError tools=-" in record.getMessage()
 
 
@@ -477,8 +495,9 @@ async def test_duplicate_tool_names_are_refused() -> None:
         )
 
 
-async def test_a_run_logs_one_line_without_content() -> None:
-    """Prompts, answers and tool input are user data; the line carries counts."""
+async def test_a_run_logs_one_info_line_without_content() -> None:
+    """Prompts, answers and tool input are user data; the one INFO line of a
+    run carries counts."""
     llm = FakeLLMClient()
     llm.queue_tool_calls(
         tool_call("lookup", {"query": "secret-query"}), text="secret-a"
@@ -486,7 +505,7 @@ async def test_a_run_logs_one_line_without_content() -> None:
     llm.queue(llm_response("secret-answer"))
     with captured_logs("src.core.llm.agent") as records:
         await run_agent(llm, BASE, [Lookup()], max_steps=5, deadline_seconds=5)
-    [record] = records
+    [record] = _info(records)
     line = record.getMessage()
     assert "purpose=test_agent" in line and "steps=2" in line
     assert "stop=answer" in line and "tools=lookup:1" in line
@@ -506,5 +525,71 @@ async def test_a_cancel_from_outside_is_not_a_deadline() -> None:
         with pytest.raises(asyncio.CancelledError):
             await task
     assert llm.cancelled
-    [record] = records
+    [record] = _info(records)
     assert "steps=1 stop=CancelledError" in record.getMessage()
+
+
+async def test_each_step_logs_its_stop_tokens_and_tool_names() -> None:
+    """At DEBUG a developer follows a run step by step: what the model asked
+    for and what each answer cost, never what it wrote."""
+    llm = FakeLLMClient()
+    llm.queue_tool_calls(
+        tool_call("lookup", {"query": "secret-query"}),
+        tool_call("save", {"item": "secret-item"}),
+        text="secret-a",
+    )
+    llm.queue(llm_response("secret-answer"))
+    with captured_logs("src.core.llm.agent") as records:
+        await run_agent(llm, BASE, [Lookup(), Save()], max_steps=5, deadline_seconds=5)
+    steps = [line for line in _debug(records) if line.startswith("Agent step")]
+    assert len(steps) == 2
+    assert steps[0].startswith("Agent step purpose=test_agent step=1 stop=tool_use")
+    assert steps[0].endswith("tools=lookup,save")
+    assert steps[1].startswith("Agent step purpose=test_agent step=2 stop=end ")
+    assert steps[1].endswith("tools=-")
+    assert not _leaks(records, "secret")
+
+
+async def test_rejected_arguments_log_the_tool_and_error_count_without_values() -> None:
+    """A model that keeps sending bad arguments is visible at INFO, and the
+    values it sent, which may be user text, are not."""
+    llm = FakeLLMClient()
+    llm.queue_tool_calls(tool_call("save", {"item": 7, "note": "SECRET-ARG-7731"}))
+    llm.queue(llm_response("Sorry."))
+    with captured_logs("src.core.llm.agent") as records:
+        await run_agent(llm, BASE, [Save()], max_steps=5, deadline_seconds=5)
+    rejected = [r for r in records if "rejected" in r.getMessage()]
+    assert [(r.levelno, r.getMessage()) for r in rejected] == [
+        (logging.INFO, "Tool save arguments rejected: errors=1")
+    ]
+    assert not _leaks(records, "SECRET-ARG-7731")
+
+
+async def test_an_unknown_tool_is_logged_without_its_name() -> None:
+    """The invented name is model output and may echo user text."""
+    llm = FakeLLMClient()
+    llm.queue_tool_calls(tool_call("SECRET-ARG-7731", {}))
+    llm.queue(llm_response("Sorry."))
+    with captured_logs("src.core.llm.agent") as records:
+        await run_agent(llm, BASE, [Lookup()], max_steps=5, deadline_seconds=5)
+    unknown = [r for r in records if r.getMessage().endswith(" unknown")]
+    assert [(r.levelno, r.getMessage()) for r in unknown] == [
+        (logging.INFO, "Tool <unknown> unknown")
+    ]
+    assert not _leaks(records, "SECRET-ARG-7731")
+
+
+async def test_a_tool_success_logs_at_debug_without_its_result() -> None:
+    """A tool's result goes back to the model and may hold stored user data;
+    the line says only that it ran and what it did."""
+    llm = FakeLLMClient()
+    llm.queue_tool_calls(tool_call("lookup", {"query": "SECRET-ARG-7731"}))
+    llm.queue(llm_response("Done."))
+    with captured_logs("src.core.llm.agent") as records:
+        await run_agent(
+            llm, BASE, [Lookup(wrote=True)], max_steps=5, deadline_seconds=5
+        )
+    [line] = [line for line in _debug(records) if line.startswith("Tool ")]
+    assert line.startswith("Tool lookup ok ms=")
+    assert line.endswith("wrote=True ends_run=False")
+    assert not _leaks(records, "SECRET-ARG-7731")

@@ -10,6 +10,8 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
+import logging
+from time import perf_counter
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -195,6 +197,7 @@ class _Run:
             last_text = response.text
             self._messages.append(response.assistant_turn)
             calls = response.tool_calls
+            self._log_step(response)
             if not calls:
                 return self.result("answer", response.text)
             if on_step is not None:
@@ -206,6 +209,23 @@ class _Run:
                 return self.result("tool_ended", response.text)
             if self._steps >= max_steps:
                 return self.result("steps_exhausted", response.text)
+
+    def _log_step(self, response: LLMResponse) -> None:
+        if not logger.isEnabledFor(logging.DEBUG):
+            return
+        logger.debug(
+            "Agent step purpose=%s step=%d stop=%s in=%d out=%d tools=%s",
+            self._base.purpose,
+            self._steps,
+            response.stop,
+            response.usage.input_tokens,
+            response.usage.output_tokens,
+            ",".join(self._known(call.name) for call in response.tool_calls) or "-",
+        )
+
+    def _known(self, name: str) -> str:
+        """A tool name fit for a log line: the model's own text is not."""
+        return name if name in self._tools else UNKNOWN_TOOL
 
     async def _call_model(self, client: LLMClient) -> LLMResponse | None:
         """None when the deadline cut the call."""
@@ -240,9 +260,7 @@ class _Run:
         results: list[ToolResultBlock] = []
         ended = cut = False
         for call in calls:
-            self._tool_calls[
-                call.name if call.name in self._tools else UNKNOWN_TOOL
-            ] += 1
+            self._tool_calls[self._known(call.name)] += 1
             if cut or self._expired():
                 cut = True
                 results.append(_not_run(call))
@@ -271,18 +289,23 @@ class _Run:
         """(None, None) when the deadline cut the tool."""
         tool = self._tools.get(call.name)
         if tool is None:
+            logger.info("Tool %s unknown", UNKNOWN_TOOL)
             names = ", ".join(self._tools)
             text = f'Unknown tool "{call.name}". Available tools: {names}.'
             return _error(call, text), None
         try:
             args = tool.args.model_validate(call.input)
         except ValidationError as error:
+            logger.info(
+                "Tool %s arguments rejected: errors=%d", tool.name, error.error_count()
+            )
             # The same shape as the repair message of structured(), without
             # the values the model sent.
             text = error.json(
                 include_url=False, include_context=False, include_input=False
             )
             return _error(call, text), None
+        started = perf_counter() if logger.isEnabledFor(logging.DEBUG) else None
         timeout = asyncio.timeout_at(self._deadline)
         try:
             async with timeout:
@@ -294,6 +317,14 @@ class _Run:
         except CoreException as error:
             logger.info("Tool %s failed: %s", tool.name, type(error).__name__)
             return _error(call, _english_text(error)), None
+        if started is not None:
+            logger.debug(
+                "Tool %s ok ms=%d wrote=%s ends_run=%s",
+                tool.name,
+                (perf_counter() - started) * 1000,
+                result.wrote,
+                result.ends_run,
+            )
         return ToolResultBlock(tool_use_id=call.id, content=result.content), result
 
 
