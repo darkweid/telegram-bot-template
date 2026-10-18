@@ -49,7 +49,7 @@ without it; "empty" means the key may stay blank.
 | `TELEGRAM_RETRY_ATTEMPTS` | `3` | Flood-wait retries per Bot API call, 0 to 10; all calls of one update share 30 seconds of sleep. |
 | `SHUTDOWN_TIMEOUT_SECONDS` | `20` | How long a stopping bot finishes updates in progress and then its background work, in one budget. Keep it at least 5 seconds below `BOT_STOP_GRACE_PERIOD`, or Docker kills the bot mid-update; `make check-env` refuses less. |
 | `ADMIN_IDS` | empty | Comma-separated Telegram user ids with `/stats`, `/ban`, `/unban`, `/broadcast` and the new-user notice. A group id is refused; a wrong id grants the role to nobody or to a stranger. |
-| `DEVELOPER_IDS` | empty | Comma-separated user ids with `/status`, `/test_alert` and the developer alerts. |
+| `DEVELOPER_IDS` | empty | Comma-separated user ids with `/status`, `/test_alert`, `/reset_menu` and the developer alerts. |
 | `DEV_ALERT_CHAT_ID` | empty | A chat that gets every developer alert; empty sends each alert to every developer in private. `0` is refused. The bot must be a member of the chat, or alerts are only logged. |
 | `ALERT_COOLDOWN_SECONDS` | `300` | The same failure is alerted once per this many seconds. Too low floods the alert chat during an incident; too high hides a recurrence. |
 | `NOTIFY_ADMINS_ON_NEW_USER` | `true` | Messages every admin when a user starts the bot for the first time; `false` keeps the task but sends nothing. |

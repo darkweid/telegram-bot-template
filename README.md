@@ -36,7 +36,8 @@ you switch it on.
   [Details](docs/bot-layer.md#middleware-chain)
 - Roles from configuration: admins ban and unban, see statistics and send
   broadcasts; developers get alerts and `/status`. Each role has its own
-  command menu. [Details](docs/bot-layer.md#roles)
+  command menu, removed at the next start once the id leaves the role.
+  [Details](docs/bot-layer.md#roles)
 - Per-user throttling with a stricter profile for handlers that call a paid
   model. [Details](docs/bot-layer.md#throttling)
 - Background tasks on taskiq: a `worker`, exactly one `scheduler`, and a

@@ -51,7 +51,8 @@ the composition root that wires the domains together:
 - `src/user` - users: storing and refreshing them, `/start`, `/help` and
   `/language`, the user and ban middlewares, bans and reachability;
 - `src/admin` - the admin commands `/ban`, `/unban` and `/stats`;
-- `src/developer` - the developer commands `/status` and `/test_alert`;
+- `src/developer` - the developer commands `/status`, `/test_alert` and
+  `/reset_menu`;
 - `src/broadcast` - broadcasts: the draft dialog, the run and its tasks;
 - `src/system` - the health checks behind the probes and `/status`;
 - `src/note` - notes, the reference domain to copy.
