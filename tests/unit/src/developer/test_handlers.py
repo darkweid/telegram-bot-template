@@ -1,13 +1,18 @@
 from unittest.mock import AsyncMock
 
-from aiogram.methods import SendMessage
+from aiogram.methods import DeleteMyCommands, SendMessage
 from aiogram.utils.i18n import I18n
 from dishka import Provider, Scope, provide
+import pytest
+import redis.exceptions as redis_exc
 
+from src.core.locales import SUPPORTED_LOCALES
+from src.core.telegram.role_menus import RoleMenuChats
 from src.main.config import Config
 from src.system.schemas import HealthReport
 from src.system.services import HealthService
 from tests.factories.updates import build_message_update
+from tests.fakes.redis import InMemoryRedis
 from tests.fakes.telegram import FakeTelegramSession
 from tests.helpers.dispatcher import running_bot
 from tests.helpers.user import UseCases
@@ -37,6 +42,24 @@ class HealthStub(Provider):
     @provide(scope=Scope.REQUEST, override=True)
     def health(self) -> HealthService:
         return self.service
+
+
+class MenuRecord(Provider):
+    """The role-menu record on a fake Redis the test can break."""
+
+    def __init__(self, *chat_ids: int) -> None:
+        super().__init__()
+        self.redis = InMemoryRedis()
+        self.menus = RoleMenuChats(self.redis)
+        self._chat_ids = chat_ids
+
+    async def fill(self) -> None:
+        for chat_id in self._chat_ids:
+            await self.menus.add(chat_id)
+
+    @provide(scope=Scope.APP, override=True)
+    def role_menus(self) -> RoleMenuChats:
+        return self.menus
 
 
 def _developer(settings: Config) -> Config:
@@ -132,3 +155,91 @@ async def test_a_repeated_test_alert_is_sent_again(
             await running.feed(build_message_update("/test_alert", user_id=DEVELOPER))
     sent = alerts.sent(SendMessage)
     assert sum("Test alert from" in message.text for message in sent) == 2
+
+
+async def _reset(
+    settings: Config,
+    i18n: I18n,
+    record: MenuRecord,
+    text: str,
+    user_id: int,
+    *,
+    redis_down: bool = False,
+) -> tuple[list[DeleteMyCommands], list[SendMessage]]:
+    await record.fill()
+    if redis_down:
+        record.redis.fail_next_commands(
+            1, error=redis_exc.OutOfMemoryError("OOM command not allowed")
+        )
+    async with running_bot(_developer(settings), i18n, UseCases(), record) as running:
+        await running.feed(build_message_update(text, user_id=user_id))
+        return running.session.sent(DeleteMyCommands), running.session.sent(SendMessage)
+
+
+async def test_reset_menu_removes_a_chat_menu(settings: Config, i18n: I18n) -> None:
+    """A menu set before the record existed survives every start; the command
+    is how a developer clears it for someone who lost their role."""
+    record = MenuRecord(7)
+    deletes, [reply] = await _reset(settings, i18n, record, "/reset_menu 7", DEVELOPER)
+    assert [call.language_code for call in deletes] == [None, *SUPPORTED_LOCALES]
+    assert await record.menus.known() == set()
+    assert reply.text == "Role menu of chat 7 removed."
+
+
+async def test_reset_menu_keeps_a_current_member_menu(
+    settings: Config, i18n: I18n
+) -> None:
+    """Removing a member's menu would leave them without one until the next
+    start; the reply says so instead."""
+    record = MenuRecord(DEVELOPER)
+    deletes, [reply] = await _reset(
+        settings, i18n, record, f"/reset_menu {DEVELOPER}", DEVELOPER
+    )
+    assert deletes == []
+    assert await record.menus.known() == {DEVELOPER}
+    assert reply.text == (
+        f"Chat {DEVELOPER} holds a role, so its menu stays: "
+        "the next start sets it again."
+    )
+
+
+@pytest.mark.parametrize(
+    "text", ["/reset_menu", "/reset_menu <b>abc</b>", "/reset_menu 1_000"]
+)
+async def test_reset_menu_without_a_number_shows_the_usage(
+    settings: Config, i18n: I18n, text: str
+) -> None:
+    """The reply is HTML, and the argument is whatever was typed: the usage
+    line never repeats it."""
+    record = MenuRecord()
+    deletes, [reply] = await _reset(settings, i18n, record, text, DEVELOPER)
+    assert deletes == []
+    assert reply.text == "Usage: /reset_menu CHAT_ID"
+
+
+async def test_reset_menu_from_a_non_developer_falls_through(
+    settings: Config, i18n: I18n
+) -> None:
+    """Like every developer command, it must not exist for anyone else."""
+    record = MenuRecord(7)
+    deletes, replies = await _reset(settings, i18n, record, "/reset_menu 7", 77)
+    assert deletes == []
+    assert await record.menus.known() == {7}
+    assert all("Role menu" not in reply.text for reply in replies)
+
+
+async def test_reset_menu_says_when_the_record_stays(
+    settings: Config, i18n: I18n
+) -> None:
+    """The menu is gone in Telegram; a developer told plainly that the record
+    stays knows the next start will repeat the delete, harmlessly."""
+    record = MenuRecord(7)
+    deletes, [reply] = await _reset(
+        settings, i18n, record, "/reset_menu 7", DEVELOPER, redis_down=True
+    )
+    assert len(deletes) == 1 + len(SUPPORTED_LOCALES)
+    assert await record.menus.known() == {7}
+    assert reply.text == (
+        "Role menu of chat 7 removed. Redis is unavailable, so the chat stays "
+        "on record until the next start, which removes the menu again."
+    )

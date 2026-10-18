@@ -158,6 +158,9 @@ msgstr ""
 msgid "Reachable: {count}"
 msgstr ""
 
+msgid "Remove a chat's role menu"
+msgstr ""
+
 msgid "Send"
 msgstr ""
 

@@ -167,6 +167,9 @@ msgstr "Старее »"
 msgid "Reachable: {count}"
 msgstr "Достижимы: {count}"
 
+msgid "Remove a chat's role menu"
+msgstr "Убрать меню роли у чата"
+
 msgid "Send"
 msgstr "Отправить"
 
