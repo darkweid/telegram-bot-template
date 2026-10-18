@@ -242,3 +242,19 @@ async def test_a_redis_failure_on_add_does_not_stop_startup(i18n: I18n) -> None:
         ("WARNING", ("add", "OutOfMemoryError"))
     ]
     assert await menus.known() == set()
+
+
+@pytest.mark.usefixtures("role_commands")
+async def test_a_member_blocked_between_languages_is_remembered(i18n: I18n) -> None:
+    """The languages set before the block stay published; without the record
+    no later start could remove them once the role is gone."""
+    session = FakeTelegramSession()
+    menus = _menus()
+    roles = Roles(admins=frozenset({10}), developers=frozenset())
+    for _ in (None, *SUPPORTED_LOCALES):
+        session.queue(SetMyCommands, True)
+    session.queue(SetMyCommands, True)
+    session.queue(SetMyCommands, _forbidden())
+    await set_bot_commands(make_bot(session), i18n, roles, menus)
+    assert len(_chat_calls(session, 10)) == 2
+    assert await menus.known() == {10}

@@ -1,4 +1,5 @@
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
+from functools import partial
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
@@ -49,7 +50,16 @@ async def set_bot_commands(
         if roles.is_developer(chat_id):
             specs += DEVELOPER_COMMANDS
         try:
-            await _set_menu(bot, i18n, specs, BotCommandScopeChat(chat_id=chat_id))
+            # Recorded after the first language lands: a block between two
+            # languages leaves the earlier ones published, and only the record
+            # lets a later start remove them.
+            await _set_menu(
+                bot,
+                i18n,
+                specs,
+                BotCommandScopeChat(chat_id=chat_id),
+                on_first_set=partial(menus.add, chat_id),
+            )
         except TelegramForbiddenError as error:
             # The member blocked the bot.
             _warn_menu_skipped(chat_id, error)
@@ -60,8 +70,6 @@ async def set_bot_commands(
             if not is_chat_not_found(error):
                 raise
             _warn_menu_skipped(chat_id, error)
-        else:
-            await menus.add(chat_id)
 
 
 def _warn_menu_skipped(chat_id: int, error: Exception) -> None:
@@ -75,8 +83,10 @@ async def _set_menu(
     i18n: I18n,
     specs: Sequence[BotCommandSpec],
     scope: BotCommandScopeUnion,
+    *,
+    on_first_set: Callable[[], Awaitable[object]] | None = None,
 ) -> None:
-    for language_code in (None, *SUPPORTED_LOCALES):
+    for index, language_code in enumerate((None, *SUPPORTED_LOCALES)):
         locale = language_code or i18n.default_locale
         commands = [
             BotCommand(
@@ -86,3 +96,5 @@ async def _set_menu(
             for spec in specs
         ]
         await bot.set_my_commands(commands, scope=scope, language_code=language_code)
+        if index == 0 and on_first_set is not None:
+            await on_first_set()
