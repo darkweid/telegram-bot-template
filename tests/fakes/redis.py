@@ -31,6 +31,12 @@ def _normalize_value(value: Any) -> str:
     return str(value)
 
 
+def _wrong_type() -> redis_exc.ResponseError:
+    return redis_exc.ResponseError(
+        "WRONGTYPE Operation against a key holding the wrong kind of value"
+    )
+
+
 def _now() -> float:
     return time.monotonic()
 
@@ -60,6 +66,8 @@ class InMemoryRedis:
         # generation real Redis - whose clock moves between scripts - never does.
         self._last_cache_generation = 0
         self._store: dict[str, str] = {}
+        # Sets live apart from strings; no caller gives them a TTL.
+        self._sets: dict[str, set[str]] = {}
         self._expires: dict[str, float] = {}
         self._scripts: dict[str, str] = {}
         # Keys every evalsha ran against, in order. The rate limiter is the only
@@ -136,6 +144,8 @@ class InMemoryRedis:
     async def get(self, key: str | bytes) -> str | None:
         await self._check_failure()
         key_norm = _normalize_key(key)
+        if key_norm in self._sets:
+            raise _wrong_type()
         self._purge_expired(key_norm)
         return self._store.get(key_norm)
 
@@ -147,9 +157,12 @@ class InMemoryRedis:
         ex: int | None = None,
         px: int | None = None,
         nx: bool = False,
-    ) -> bool:
+        xx: bool = False,
+    ) -> bool | None:
+        """None when NX or XX refused the write, as redis-py answers."""
         await self._check_failure()
-        return self._set(_normalize_key(key), value, ex=ex, px=px, nx=nx)
+        written = self._set(_normalize_key(key), value, ex=ex, px=px, nx=nx, xx=xx)
+        return True if written else None
 
     async def setex(self, key: str | bytes, time_seconds: int, value: Any) -> bool:
         await self._check_failure()
@@ -163,11 +176,16 @@ class InMemoryRedis:
         ex: int | None = None,
         px: int | None = None,
         nx: bool = False,
+        xx: bool = False,
     ) -> bool:
-        if nx:
+        if nx or xx:
+            # A key of any type counts, a set included, as in Redis.
             self._purge_expired(key)
-            if key in self._store:
+            exists = key in self._store or key in self._sets
+            if (nx and exists) or (xx and not exists):
                 return False
+        # SET replaces a key of any type, as Redis does.
+        self._sets.pop(key, None)
         self._store[key] = _normalize_value(value)
         if ex is not None:
             self._expires[key] = _now() + int(ex)
@@ -187,6 +205,8 @@ class InMemoryRedis:
                 self._store.pop(key_norm, None)
                 self._expires.pop(key_norm, None)
                 deleted += 1
+            elif self._sets.pop(key_norm, None) is not None:
+                deleted += 1
         return deleted
 
     async def exists(self, *keys: str | bytes) -> int:
@@ -196,7 +216,7 @@ class InMemoryRedis:
         for key in keys:
             key_norm = _normalize_key(key)
             self._purge_expired(key_norm)
-            present += int(key_norm in self._store)
+            present += int(key_norm in self._store or key_norm in self._sets)
         return present
 
     async def expire(self, key: str | bytes, seconds: int, *, nx: bool = False) -> bool:
@@ -247,12 +267,49 @@ class InMemoryRedis:
         for key in list(self._store.keys()):
             self._purge_expired(key)
 
-        keys = list(self._store.keys())
+        keys = [*self._store, *self._sets]
         if match:
             keys = [key for key in keys if fnmatch.fnmatch(key, match)]
         if count is not None:
             keys = keys[:count]
         return 0, keys
+
+    def _set_members(self, key: str) -> set[str]:
+        self._purge_expired(key)
+        if key in self._store:
+            raise _wrong_type()
+        return self._sets.get(key, set())
+
+    async def sadd(self, key: str | bytes, *values: Any) -> int:
+        await self._check_failure()
+        # Redis refuses a command that may grow memory before it looks at the
+        # key, so OOM wins over WRONGTYPE.
+        if self.out_of_memory:
+            raise redis_exc.OutOfMemoryError(
+                "command not allowed when used memory > 'maxmemory'."
+            )
+        key_norm = _normalize_key(key)
+        members = self._set_members(key_norm)
+        self._sets[key_norm] = members
+        added = {_normalize_value(value) for value in values} - members
+        members |= added
+        return len(added)
+
+    async def srem(self, key: str | bytes, *values: Any) -> int:
+        """Allowed on a full instance: Redis refuses only commands that may
+        grow memory."""
+        await self._check_failure()
+        key_norm = _normalize_key(key)
+        members = self._set_members(key_norm)
+        removed = {_normalize_value(value) for value in values} & members
+        members -= removed
+        if not members:
+            self._sets.pop(key_norm, None)
+        return len(removed)
+
+    async def smembers(self, key: str | bytes) -> set[str]:
+        await self._check_failure()
+        return set(self._set_members(_normalize_key(key)))
 
     async def script_load(self, script: str) -> str:
         await self._check_failure()
@@ -413,7 +470,7 @@ class InMemoryRedis:
     def keys_snapshot(self) -> list[str]:
         """All keys currently held. For tests asserting a value never leaked into
         a key, not a Redis API."""
-        return list(self._store)
+        return [*self._store, *self._sets]
 
     async def aclose(self) -> None:
         self.closed = True

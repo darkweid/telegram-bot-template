@@ -122,8 +122,8 @@ routers, which also accept private chats only.
 
 - Admins get `/ban`, `/unban`, `/stats` (`src/admin/handlers.py`) and
   `/broadcast` ([broadcasts](broadcast.md#sending-a-broadcast)).
-- Developers get `/status`, which shows the [health report](#health), and
-  `/test_alert` (`src/developer/handlers.py`).
+- Developers get `/status`, which shows the [health report](#health),
+  `/test_alert` and `/reset_menu` (`src/developer/handlers.py`).
 
 `/ban` and `/unban` take a Telegram user id or an `@username`, matched
 ignoring case. Only a user who has started the bot can be named, and a
@@ -153,14 +153,29 @@ a ban for updates only: someone banned before their id was added to
 The public menu is set for all private chats, and each listed id gets a menu of
 its own in its private chat: the public commands plus those of its roles
 (`src/main/commands.py`), in every supported language, on every start. An id
-that never opened the bot cannot get a menu yet: the bot logs a warning and
-starts anyway, and the menu is set on the first start after that user opens
-the bot. Any other refusal from Telegram fails startup.
+that never opened the bot or blocked it cannot get a menu: the bot logs a
+warning and starts anyway, and the menu is set on the first start after that
+user opens or unblocks the bot. Any other refusal from Telegram fails startup.
 
-The bot never deletes a menu it set. Removing an id from `ADMIN_IDS` or
-`DEVELOPER_IDS` takes the role away at once, but Telegram keeps showing that
-user the old menu; clear it once by hand with `deleteMyCommands` for the scope
-`{"type": "chat", "chat_id": <id>}` and every language code the bot set.
+Telegram cannot list the chats a bot gave a menu of their own, so the bot
+records each one in the Redis set `bot:<bot id>:role_menu_chats`
+(`src/core/telegram/role_menus.py`) once its menu is set; the bot id in the
+key keeps the records of bots that share one Redis apart. On every start,
+before the role menus are set, each recorded chat that no longer holds a role
+loses its menu in every language and leaves the record: removing an id from
+`ADMIN_IDS` or `DEVELOPER_IDS` takes the role away at once and the menu at the
+next start. A chat that never opened the bot leaves the record quietly. A
+chat that blocked the bot stays on record: Telegram keeps its menu and shows
+it again once the chat unblocks, so every start tries again. A Redis outage at
+that moment costs only the cleanup and the record: the bot logs a warning and
+the menus are still set.
+
+`/reset_menu <chat id>` removes a chat's role menu by hand, for a menu the
+record does not know (one set before it existed). A chat that still holds a
+role keeps its menu, which the next start would set again anyway; a chat that
+blocked the bot is put on record for a start after it unblocks (when Redis
+cannot save the record, the reply asks to run the command again after the
+unblock), and one that never opened the bot is reported as out of reach.
 
 ## Throttling
 

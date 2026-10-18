@@ -31,6 +31,25 @@ async def test_runtime_publishes_the_menu(settings: Config, i18n: I18n) -> None:
     assert len(session.sent(SetMyCommands)) == 1 + len(SUPPORTED_LOCALES)
 
 
+async def test_runtime_records_role_menus_on_the_test_redis(
+    settings: Config, i18n: I18n
+) -> None:
+    """The record must reach the fake TestOverrides provides: a test runtime
+    that fell back to the production client would dial a real Redis."""
+    config = settings.model_copy(
+        update={
+            "bot": settings.bot.model_copy(
+                update={"ADMIN_IDS": frozenset({10}), "DEV_ALERT_CHAT_ID": None}
+            )
+        }
+    )
+    session = FakeTelegramSession()
+    overrides = TestOverrides(session, i18n)
+    async with bot_runtime(config, overrides, Stubs(session)):
+        assert overrides.role_menus is not None
+        assert await overrides.role_menus.known() == {10}
+
+
 @pytest.mark.parametrize(
     ("readiness", "message"),
     [

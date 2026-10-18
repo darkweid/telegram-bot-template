@@ -82,6 +82,7 @@ from src.core.telegram.middlewares.throttling import (
     ThrottleRule,
     ThrottlingMiddleware,
 )
+from src.core.telegram.role_menus import RoleMenuChats
 from src.core.telegram.roles import Roles
 from src.core.telegram.session import (
     ForbiddenMiddleware,
@@ -322,6 +323,11 @@ class TelegramProvider(Provider):
             session=session,
             default=_bot_defaults(),
         )
+
+    @provide
+    def role_menus(self, redis: Redis, bot: Bot) -> RoleMenuChats:
+        # Bot.id is read from the token, without a call to Telegram.
+        return RoleMenuChats(redis, bot_id=bot.id)
 
     @provide
     async def background_runner(

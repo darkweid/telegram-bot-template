@@ -6,4 +6,5 @@ from src.core.telegram.commands import BotCommandSpec
 DEVELOPER_COMMANDS: tuple[BotCommandSpec, ...] = (
     BotCommandSpec("status", N_("Show the bot's status")),
     BotCommandSpec("test_alert", N_("Send a test alert")),
+    BotCommandSpec("reset_menu", N_("Remove a chat's role menu")),
 )
