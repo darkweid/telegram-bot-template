@@ -7,6 +7,7 @@ import pytest
 
 from src.core.errors.exceptions import CoreException
 from src.core.i18n import N_
+from src.core.llm import agent
 from src.core.llm.agent import NOT_RUN_TEXT, StepEvent, ToolResult, run_agent
 from src.core.llm.enums import LLMProviderName
 from src.core.llm.errors import LLMUnavailable
@@ -593,3 +594,23 @@ async def test_a_tool_success_logs_at_debug_without_its_result() -> None:
     assert line.startswith("Tool lookup ok ms=")
     assert line.endswith("wrote=True ends_run=False")
     assert not _leaks(records, "SECRET-ARG-7731")
+
+
+async def test_no_step_timing_below_debug(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Production runs at INFO: the per-tool timing must cost no clock read
+    and write no line there."""
+    calls: list[None] = []
+
+    def counting() -> float:
+        calls.append(None)
+        return 0.0
+
+    monkeypatch.setattr(agent, "perf_counter", counting)
+    llm = FakeLLMClient()
+    llm.queue_tool_calls(tool_call("lookup", {"query": "milk"}))
+    llm.queue(llm_response("Done."))
+    with captured_logs("src.core.llm.agent") as records:
+        logging.getLogger("src.core.llm.agent").setLevel(logging.INFO)
+        await run_agent(llm, BASE, [Lookup()], max_steps=5, deadline_seconds=5)
+    assert calls == []
+    assert all(record.levelno >= logging.INFO for record in records)

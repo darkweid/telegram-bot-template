@@ -269,13 +269,13 @@ class AnthropicLLMClient:
             # Truncated JSON fails validation again on a repair attempt that
             # has even less room left, and a cut tool call carries half its
             # arguments, so neither is attempted. The answer was billed.
+            if cut_calls:
+                name = _offered_name(getattr(cut_calls[0], "name", None), tool_names)
+                detail = f"tool call cut at max_tokens: tool={name}"
+            else:
+                detail = "structured output cut at max_tokens"
             raise LLMOutputError(
-                (
-                    "tool call cut at max_tokens: tool="
-                    + _offered_name(getattr(cut_calls[0], "name", None), tool_names)
-                    if cut_calls
-                    else "structured output cut at max_tokens"
-                ),
+                detail,
                 provider=_PROVIDER,
                 usage=usage,
             )
