@@ -58,3 +58,16 @@ async def test_set_replaces_a_set() -> None:
     await redis.sadd("key", "member")
     await redis.set("key", "value")
     assert await redis.get("key") == "value"
+
+
+async def test_nx_and_xx_see_a_set_key() -> None:
+    """Redis counts a key of any type as existing; a fake that saw only
+    strings would let SET NX wipe a set and report a claim it never got."""
+    redis = InMemoryRedis()
+    await redis.sadd("key", "member")
+    assert await redis.set("key", "value", nx=True) is None
+    assert await redis.smembers("key") == {"member"}
+    assert await redis.set("missing", "value", xx=True) is None
+    assert await redis.exists("missing") == 0
+    assert await redis.set("key", "value", xx=True) is True
+    assert await redis.get("key") == "value"

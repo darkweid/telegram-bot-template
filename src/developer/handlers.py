@@ -14,8 +14,10 @@ from src.main.config import AppConfig
 from src.system.services import HealthService
 
 # ASCII digits only: int() would also take "1_000" and other scripts' digits.
-# At most 19 digits: a Telegram chat id fits a signed 64-bit integer.
+# At most 19 digits keeps int() cheap; the range check below does the rest.
 CHAT_ID = re.compile(r"-?[0-9]{1,19}")
+# A Telegram chat id is a nonzero signed 64-bit integer.
+CHAT_ID_MAX = 2**63 - 1
 RESET_MENU_USAGE = "Usage: /reset_menu CHAT_ID"
 
 
@@ -51,10 +53,10 @@ async def reset_menu(
 ) -> None:
     # The usage text never repeats the argument: it is whatever was typed.
     argument = (command.args or "").strip()
-    if not CHAT_ID.fullmatch(argument):
+    chat_id = int(argument) if CHAT_ID.fullmatch(argument) else 0
+    if not 0 < abs(chat_id) <= CHAT_ID_MAX:
         await message.answer(RESET_MENU_USAGE)
         return
-    chat_id = int(argument)
     match await reset_chat_menu(bot, menus, roles, chat_id):
         case MenuReset.MEMBER:
             text = (

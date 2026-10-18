@@ -157,9 +157,12 @@ class InMemoryRedis:
         ex: int | None = None,
         px: int | None = None,
         nx: bool = False,
-    ) -> bool:
+        xx: bool = False,
+    ) -> bool | None:
+        """None when NX or XX refused the write, as redis-py answers."""
         await self._check_failure()
-        return self._set(_normalize_key(key), value, ex=ex, px=px, nx=nx)
+        written = self._set(_normalize_key(key), value, ex=ex, px=px, nx=nx, xx=xx)
+        return True if written else None
 
     async def setex(self, key: str | bytes, time_seconds: int, value: Any) -> bool:
         await self._check_failure()
@@ -173,10 +176,13 @@ class InMemoryRedis:
         ex: int | None = None,
         px: int | None = None,
         nx: bool = False,
+        xx: bool = False,
     ) -> bool:
-        if nx:
+        if nx or xx:
+            # A key of any type counts, a set included, as in Redis.
             self._purge_expired(key)
-            if key in self._store:
+            exists = key in self._store or key in self._sets
+            if (nx and exists) or (xx and not exists):
                 return False
         # SET replaces a key of any type, as Redis does.
         self._sets.pop(key, None)

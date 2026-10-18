@@ -208,6 +208,9 @@ async def test_reset_menu_keeps_a_current_member_menu(
         "/reset_menu <b>abc</b>",
         "/reset_menu 1_000",
         "/reset_menu " + "1" * 23,
+        "/reset_menu 9999999999999999999",
+        "/reset_menu -9999999999999999999",
+        "/reset_menu 0",
     ],
 )
 async def test_reset_menu_without_a_number_shows_the_usage(
