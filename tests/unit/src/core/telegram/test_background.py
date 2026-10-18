@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from unittest.mock import MagicMock
 
 from aiogram.exceptions import TelegramForbiddenError
@@ -10,7 +11,7 @@ import pytest
 import sentry_sdk
 
 from src.core.errors.exceptions import CoreException
-from src.core.telegram import session as session_module
+from src.core.telegram import background as background_module, session as session_module
 from src.core.telegram.alerts import DeveloperAlerter
 from src.core.telegram.background import BackgroundRunner
 from src.core.telegram.session import MAX_RETRY_SLEEP_SECONDS, update_sleep_budget
@@ -56,6 +57,20 @@ def alerter() -> MagicMock:
 @pytest.fixture
 def runner(alerter: MagicMock) -> BackgroundRunner:
     return BackgroundRunner(MagicMock(spec=AsyncContainer), alerter)
+
+
+def _reported(records: list[logging.LogRecord]) -> list[logging.LogRecord]:
+    """The INFO and higher records: what production on INFO writes."""
+    return [record for record in records if record.levelno >= logging.INFO]
+
+
+def _ended(records: list[logging.LogRecord]) -> list[str]:
+    return [
+        record.getMessage()
+        for record in records
+        if record.levelno == logging.DEBUG
+        and record.getMessage().startswith("Background work ")
+    ]
 
 
 async def _settle(runner: BackgroundRunner) -> None:
@@ -137,7 +152,7 @@ async def test_a_core_exception_is_logged_at_its_level_and_not_alerted(
     with captured_logs(LOGGER) as records:
         runner.start("probe", lambda _: _raise(Expected("detail 7")))
         await _settle(runner)
-    assert [(r.levelno, r.getMessage()) for r in records] == [
+    assert [(r.levelno, r.getMessage()) for r in _reported(records)] == [
         (logging.INFO, "Expected: detail 7")
     ]
     assert sentry == []
@@ -163,7 +178,7 @@ async def test_an_unexpected_error_is_logged_reported_and_alerted_with_its_name(
     with captured_logs(LOGGER) as records, bind_update_context(CONTEXT):
         runner.start("note.summarize", lambda _: _raise(error))
         await _settle(runner)
-    [record] = records
+    [record] = _reported(records)
     assert record.levelno == logging.ERROR
     assert record.getMessage() == "Background work note.summarize failed: ValueError"
     assert sentry == [error]
@@ -186,7 +201,7 @@ async def test_a_forbidden_error_is_logged_at_info_only(
     with captured_logs(LOGGER) as records:
         runner.start("probe", lambda _: _raise(error))
         await _settle(runner)
-    assert [r.levelno for r in records] == [logging.INFO]
+    assert [r.levelno for r in _reported(records)] == [logging.INFO]
     assert sentry == []
     alerter.alert_error_soon.assert_not_called()
 
@@ -200,7 +215,7 @@ async def test_a_cancelled_work_is_not_reported(
         runner.start("probe", lambda _: _wait_forever(started))
         await started.wait()
         await runner.drain(0)
-    assert [(r.levelno, r.getMessage()) for r in records] == [
+    assert [(r.levelno, r.getMessage()) for r in _reported(records)] == [
         (logging.WARNING, "Cancelling 1 background task(s) still running after 0s"),
         (logging.INFO, "Background work probe cancelled"),
     ]
@@ -291,3 +306,67 @@ async def test_finished_work_leaves_the_set(runner: BackgroundRunner) -> None:
     await _settle(runner)
     await asyncio.sleep(0)
     assert runner.tasks == frozenset()
+
+
+async def _noop(_: AsyncContainer) -> None:
+    return None
+
+
+async def test_finished_work_logs_its_name_outcome_and_duration(
+    runner: BackgroundRunner,
+) -> None:
+    """The update line ends when the handler returns; only this line says
+    how long the work it started took and how it ended."""
+    with captured_logs(LOGGER) as records:
+        runner.start("probe", _noop)
+        await _settle(runner)
+    [line] = _ended(records)
+    assert re.fullmatch(r"Background work probe ended outcome=ok ms=\d+", line)
+
+
+async def test_failed_work_logs_the_error_class_in_the_end_line(
+    runner: BackgroundRunner, alerter: MagicMock, sentry: list[BaseException]
+) -> None:
+    """The end line names a failure by its class and leaves the report to
+    the ERROR line, which stays as it was."""
+    with captured_logs(LOGGER) as records:
+        runner.start("probe", lambda _: _raise(RuntimeError("SECRET-ARG-7731")))
+        await _settle(runner)
+    [line] = _ended(records)
+    assert line.startswith("Background work probe ended outcome=RuntimeError ms=")
+    assert [r.getMessage() for r in _reported(records)] == [
+        "Background work probe failed: RuntimeError"
+    ]
+    assert all("SECRET-ARG-7731" not in r.getMessage() for r in records)
+
+
+async def test_cancelled_work_logs_the_cancel_in_the_end_line(
+    runner: BackgroundRunner,
+) -> None:
+    """A stopping bot's cancel must read as a cancel, not as success."""
+    started = asyncio.Event()
+    with captured_logs(LOGGER) as records:
+        runner.start("probe", lambda _: _wait_forever(started))
+        await started.wait()
+        await runner.drain(0)
+    [line] = _ended(records)
+    assert line.startswith("Background work probe ended outcome=CancelledError ms=")
+
+
+async def test_no_end_line_and_no_clock_below_debug(
+    runner: BackgroundRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Production runs at INFO: the end line must cost nothing there."""
+    calls: list[None] = []
+
+    def counting() -> float:
+        calls.append(None)
+        return 0.0
+
+    monkeypatch.setattr(background_module, "perf_counter", counting)
+    with captured_logs(LOGGER) as records:
+        logging.getLogger(LOGGER).setLevel(logging.INFO)
+        runner.start("probe", _noop)
+        await _settle(runner)
+    assert calls == []
+    assert records == []

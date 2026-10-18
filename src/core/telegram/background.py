@@ -8,6 +8,8 @@ cancels it (src/main/runtime.py).
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
+import logging
+from time import perf_counter
 
 from aiogram.exceptions import TelegramForbiddenError
 from dishka import AsyncContainer
@@ -96,18 +98,25 @@ class BackgroundRunner:
             update_sleep_budget(),
             sentry_scope_for(context) if context is not None else nullcontext(),
         ):
+            # The clock is read only when the end line will be written.
+            started = perf_counter() if logger.isEnabledFor(logging.DEBUG) else None
+            outcome = "ok"
             try:
                 await work(self._container)
-            except asyncio.CancelledError:
+            except asyncio.CancelledError as error:
+                outcome = type(error).__name__
                 logger.info("Background work %s cancelled", name)
                 raise
             except TelegramForbiddenError as error:
+                outcome = type(error).__name__
                 # ForbiddenMiddleware has recorded the user as unreachable;
                 # there is nobody to tell.
                 logger.info("Background work %s not delivered: %s", name, error.message)
             except CoreException as error:
+                outcome = type(error).__name__
                 report_core_exception(logger, error)
             except Exception as error:
+                outcome = type(error).__name__
                 safe = reportable(error)
                 logger.error(
                     "Background work %s failed: %s",
@@ -124,3 +133,11 @@ class BackgroundRunner:
                         sentry_event_id=event_id,
                     )
                 )
+            finally:
+                if started is not None:
+                    logger.debug(
+                        "Background work %s ended outcome=%s ms=%d",
+                        name,
+                        outcome,
+                        (perf_counter() - started) * 1000,
+                    )

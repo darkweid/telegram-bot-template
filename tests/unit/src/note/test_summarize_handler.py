@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Sequence
+import logging
 import traceback
 from typing import Any, cast
 from unittest.mock import AsyncMock
@@ -225,7 +226,8 @@ async def test_note_text_stays_out_of_the_logs(settings: Config, i18n: I18n) -> 
             LLMOutputError("summary: value_error"),
         )
     records = [*background, *status, *errors]
-    assert background
+    # The report itself, not only the DEBUG end line every work writes.
+    assert any(record.levelno >= logging.INFO for record in background)
     assert llm.calls and secret in llm.calls[0].messages[0].content
     for record in records:
         logged = record.getMessage()
