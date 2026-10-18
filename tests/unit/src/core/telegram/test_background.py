@@ -324,6 +324,22 @@ async def test_finished_work_logs_its_name_outcome_and_duration(
     assert re.fullmatch(r"Background work probe ended outcome=ok ms=\d+", line)
 
 
+class _Interrupt(BaseException):
+    pass
+
+
+async def test_an_uncaught_base_exception_is_not_logged_as_ok(
+    runner: BackgroundRunner,
+) -> None:
+    """Work that never finished must not read as finished in the trace, even
+    when it ended through an exception no branch handles."""
+    with captured_logs(LOGGER) as records:
+        runner.start("probe", lambda _: _raise(_Interrupt()))
+        await _settle(runner)
+    [line] = _ended(records)
+    assert line.startswith("Background work probe ended outcome=interrupted ms=")
+
+
 async def test_failed_work_logs_the_error_class_in_the_end_line(
     runner: BackgroundRunner, alerter: MagicMock, sentry: list[BaseException]
 ) -> None:
@@ -338,6 +354,9 @@ async def test_failed_work_logs_the_error_class_in_the_end_line(
         "Background work probe failed: RuntimeError"
     ]
     assert all("SECRET-ARG-7731" not in r.getMessage() for r in records)
+    assert all(
+        "SECRET-ARG-7731" not in str(arg) for r in records for arg in r.args or ()
+    )
 
 
 async def test_cancelled_work_logs_the_cancel_in_the_end_line(

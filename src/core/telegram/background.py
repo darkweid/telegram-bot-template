@@ -100,7 +100,8 @@ class BackgroundRunner:
         ):
             # The clock is read only when the end line will be written.
             started = perf_counter() if logger.isEnabledFor(logging.DEBUG) else None
-            outcome = "ok"
+            # Stays for a BaseException no branch below catches.
+            outcome = "interrupted"
             try:
                 await work(self._container)
             except asyncio.CancelledError as error:
@@ -133,6 +134,8 @@ class BackgroundRunner:
                         sentry_event_id=event_id,
                     )
                 )
+            else:
+                outcome = "ok"
             finally:
                 if started is not None:
                     logger.debug(

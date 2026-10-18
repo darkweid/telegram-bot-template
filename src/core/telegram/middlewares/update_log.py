@@ -9,7 +9,10 @@ what the inner one wrote.
 
 An update an inner middleware stops after a handler was chosen (throttling)
 is logged as `outcome=ok` with that handler: the handler was chosen, the
-middleware decided not to run it. The line carries ids, names of our own
+middleware decided not to run it. An update an outer middleware stops before
+any handler is chosen (a banned user) is `outcome=dropped`. A handler that
+raises `SkipHandler` gives its place back: the trace names the handler that
+took the update after it, or none. The line carries ids, names of our own
 functions, the error class and milliseconds only, never anything the update
 holds.
 """
@@ -21,7 +24,7 @@ from time import perf_counter
 from typing import Any, Final
 
 from aiogram import BaseMiddleware
-from aiogram.dispatcher.event.bases import UNHANDLED
+from aiogram.dispatcher.event.bases import UNHANDLED, SkipHandler
 from aiogram.types import TelegramObject, Update
 
 from loggers import get_logger
@@ -63,8 +66,14 @@ class UpdateLogMiddleware(BaseMiddleware):
         except BaseException as error:
             _log(event, trace, type(error).__name__, started)
             raise
-        _log(event, trace, "unhandled" if result is UNHANDLED else "ok", started)
+        _log(event, trace, _outcome(trace, result), started)
         return result
+
+
+def _outcome(trace: UpdateTrace, result: Any) -> str:
+    if result is UNHANDLED:
+        return "unhandled"
+    return "dropped" if trace.handler is None else "ok"
 
 
 def _log(update: Update, trace: UpdateTrace, outcome: str, started: float) -> None:
@@ -94,7 +103,13 @@ class HandlerNameMiddleware(BaseMiddleware):
     ) -> Any:
         trace = data.get(UPDATE_TRACE_KEY)
         chosen = data.get("handler")
-        if isinstance(trace, UpdateTrace) and chosen is not None:
-            callback = chosen.callback
-            trace.handler = getattr(callback, "__qualname__", type(callback).__name__)
-        return await handler(event, data)
+        if not isinstance(trace, UpdateTrace) or chosen is None:
+            return await handler(event, data)
+        previous = trace.handler
+        callback = chosen.callback
+        trace.handler = getattr(callback, "__qualname__", type(callback).__name__)
+        try:
+            return await handler(event, data)
+        except SkipHandler:
+            trace.handler = previous
+            raise

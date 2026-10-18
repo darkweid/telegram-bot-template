@@ -1,6 +1,7 @@
 from functools import partial
 
 from aiogram import Dispatcher, Router
+from aiogram.dispatcher.router import INTERNAL_UPDATE_TYPES
 from aiogram.fsm.storage.base import BaseEventIsolation, BaseStorage
 from aiogram.types import CallbackQuery
 from aiogram.utils.i18n import I18n
@@ -74,7 +75,7 @@ async def create_dispatcher(container: AsyncContainer) -> Dispatcher:
     dp.startup.register(partial(inject_router, router=dp))
     handler_name = HandlerNameMiddleware()
     for name, observer in dp.observers.items():
-        if name not in {"update", "error"}:
+        if name not in INTERNAL_UPDATE_TYPES:
             observer.middleware(handler_name)
     # Answers every callback query, so the button's spinner stops even when
     # the handler fails; handlers may still answer with text themselves. An
