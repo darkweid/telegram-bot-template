@@ -49,8 +49,10 @@ The order matters; it is set in `create_dispatcher`. Outer middlewares on
    every log line and Sentry event, and opens the update's flood-wait budget.
 2. `UpdateLogMiddleware` (`src/core/telegram/middlewares/update_log.py`)
    writes one DEBUG line per update: its id and type, the handler that took
-   it, the outcome (`ok`, `unhandled` or the error class, which it re-raises)
-   and the duration. Below DEBUG it does nothing, not even a clock read.
+   it, the outcome and the duration. The outcome is `ok`; `unhandled` when no
+   handler took the update; `dropped` when an outer middleware below stopped
+   it before any handler was chosen (`BanMiddleware`); or the error class,
+   which it re-raises. A handler that raises `SkipHandler` is not named. Below DEBUG it does nothing, not even a clock read.
 3. dishka's `ContainerMiddleware` opens the update's REQUEST scope, which the
    middlewares below and the handler share.
 4. `UserMiddleware` (`src/user/middlewares.py`) stores the sender of a private
@@ -68,9 +70,10 @@ The order matters; it is set in `create_dispatcher`. Outer middlewares on
 
 Inner middlewares run only around a handler that matched:
 
-- `HandlerNameMiddleware` first on every observer, so the update line names
-  the handler (its own `__qualname__`, which dishka's wrapper keeps) even when
-  a later inner middleware stops the update.
+- `HandlerNameMiddleware` first on every Telegram observer (not `update` or
+  `error`), so the update line names the handler (its own `__qualname__`,
+  which dishka's wrapper keeps) even when a later inner middleware stops the
+  update.
 - `SkipAwareCallbackAnswerMiddleware` on `dp.callback_query` answers every
   callback query, so the button's spinner stops even when the handler fails.
   A handler can still set `callback_answer.text`.

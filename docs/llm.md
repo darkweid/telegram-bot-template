@@ -134,8 +134,8 @@ A request names the kind of work with `tier`, not a model id.
 uses `LLM_MODEL_FAST`, only for very simple calls: a short classification or
 parse with no tools and nothing that gets stored. An agent loop, an estimate
 and anything that writes go to a stronger tier: a small model in a tool loop
-repeats itself and invents arguments. An empty `LLM_MODEL_FAST` means the strong model of the same
-provider. Each `llm_usage` row stores the model: the one that answered, or
+repeats itself and invents arguments. An empty `LLM_MODEL_FAST` means the
+strong model of the same provider. Each `llm_usage` row stores the model: the one that answered, or
 the one asked for when the call failed. `/stats` groups spending by purpose
 and by user, not by model or tier.
 
@@ -207,8 +207,9 @@ if response.stop == "tool_use":
 
 A tool call cut at `max_tokens` raises `LLMOutputError`: its arguments are
 incomplete. Its `detail` names the tool (`tool call cut at max_tokens:
-tool=lookup`), or `<unknown>` when the request did not offer that name. Models that reason spend output tokens on it, so a request with
-tools needs a `max_tokens` well above the longest answer. `structured()`
+tool=lookup`), or `<unknown>` when the request did not offer that name.
+Models that reason spend output tokens on it, so a request with tools needs
+a `max_tokens` well above the longest answer. `structured()`
 takes no tools and refuses a request that has them with `ValueError`.
 A call whose arguments are not a JSON object raises `LLMUnavailable`, which
 still records what the answer cost.
@@ -282,8 +283,8 @@ called with their counts, whether a tool wrote, and the cost; never the
 prompt, the arguments or the answers. At `LOG_LEVEL=DEBUG` each model answer
 adds an `Agent step` line (stop, tokens, the tools called) and each tool that
 succeeded a `Tool <name> ok` line (duration, whether it wrote or ended the
-run). Arguments a tool's model refuses and a call to a tool that does not
-exist are logged at INFO with the tool's name and the error count only; an
+run). Arguments that fail a tool's argument model and a call to a tool that
+does not exist are logged at INFO with the tool's name and the error count only; an
 unknown name is logged as `<unknown>`, since it is model output.
 
 A run takes seconds: start it in [background work](bot-layer.md#background-work),
