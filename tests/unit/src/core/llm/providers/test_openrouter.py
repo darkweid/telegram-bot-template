@@ -84,6 +84,7 @@ def summary_json(points: list[str]) -> str:
 MODELS = {
     ModelTier.MEDIUM: "google/gemini-3.8-flash",
     ModelTier.FAST: "google/gemini-3.5-flash-lite",
+    ModelTier.STRONG: "google/gemini-3.8-pro",
 }
 
 
@@ -726,15 +727,18 @@ def test_combined_usage_adds_known_costs() -> None:
     assert combined.cost_usd == Decimal("0.3")
 
 
-async def test_a_fast_request_calls_the_fast_model(server: ScriptedLLMServer) -> None:
-    """The fast tier exists to be cheaper; sending the strong model's id
-    would defeat it."""
+@pytest.mark.parametrize("tier", [ModelTier.FAST, ModelTier.STRONG])
+async def test_a_tier_request_calls_the_tier_model(
+    server: ScriptedLLMServer, tier: ModelTier
+) -> None:
+    """The fast tier exists to be cheaper and the strong one to know more;
+    sending the default model's id would defeat either."""
     server.reply(completion())
     client = make_client(server)
 
-    await client.complete(request(tier=ModelTier.FAST))
+    await client.complete(request(tier=tier))
 
-    assert server.bodies()[0]["model"] == "google/gemini-3.5-flash-lite"
+    assert server.bodies()[0]["model"] == MODELS[tier]
 
 
 def _refuse_to_build(*args: object, **kwargs: object) -> NoReturn:

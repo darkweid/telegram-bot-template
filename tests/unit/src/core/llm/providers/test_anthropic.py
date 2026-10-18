@@ -26,7 +26,12 @@ from tests.helpers.logs import captured_logs
 SECRET_PROMPT = "my diary entry about the surgery"
 MODEL = "claude-sonnet-5-5"
 FAST_MODEL = "claude-haiku-5-5"
-MODELS = {ModelTier.MEDIUM: MODEL, ModelTier.FAST: FAST_MODEL}
+STRONG_MODEL = "claude-opus-5-5"
+MODELS = {
+    ModelTier.MEDIUM: MODEL,
+    ModelTier.FAST: FAST_MODEL,
+    ModelTier.STRONG: STRONG_MODEL,
+}
 
 
 class Summary(BaseModel):
@@ -523,18 +528,22 @@ async def test_aclose_closes_the_http_client(server: ScriptedLLMServer) -> None:
     assert http_client.is_closed
 
 
-async def test_a_fast_request_calls_and_prices_the_fast_model(
-    server: ScriptedLLMServer,
+@pytest.mark.parametrize(
+    ("tier", "model"),
+    [(ModelTier.FAST, FAST_MODEL), (ModelTier.STRONG, STRONG_MODEL)],
+)
+async def test_a_tier_request_calls_and_prices_the_tier_model(
+    server: ScriptedLLMServer, tier: ModelTier, model: str
 ) -> None:
-    """A fast call billed at the strong model's rate would overstate the
-    spend tenfold."""
-    server.reply(message(model=FAST_MODEL))
+    """A fast call billed at the default model's rate would overstate the
+    spend tenfold, a strong one would understate it."""
+    server.reply(message(model=model))
     client = make_client(server)
 
-    response = await client.complete(request(tier=ModelTier.FAST))
+    response = await client.complete(request(tier=tier))
 
-    assert server.bodies()[0]["model"] == FAST_MODEL
-    assert response.usage.cost_usd == PricingTable().cost(FAST_MODEL, response.usage)
+    assert server.bodies()[0]["model"] == model
+    assert response.usage.cost_usd == PricingTable().cost(model, response.usage)
 
 
 def _refuse_to_build(*args: object, **kwargs: object) -> NoReturn:

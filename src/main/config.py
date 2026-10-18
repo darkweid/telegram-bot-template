@@ -468,8 +468,11 @@ class LLMConfig(BaseSettings):
                 )
             return self
         self._require_provider(self.LLM_PROVIDER, self.LLM_MODEL, "LLM_MODEL")
-        for key in ("LLM_MODEL_FAST", "LLM_MODEL_STRONG"):
-            if model := getattr(self, key):
+        for key, model in (
+            ("LLM_MODEL_FAST", self.LLM_MODEL_FAST),
+            ("LLM_MODEL_STRONG", self.LLM_MODEL_STRONG),
+        ):
+            if model:
                 _require_model_shape(self.LLM_PROVIDER, model, key)
         if self.LLM_FALLBACK_PROVIDER is None:
             return self
@@ -481,8 +484,11 @@ class LLMConfig(BaseSettings):
         self._require_provider(
             self.LLM_FALLBACK_PROVIDER, self.LLM_FALLBACK_MODEL, "LLM_FALLBACK_MODEL"
         )
-        for key in ("LLM_FALLBACK_MODEL_FAST", "LLM_FALLBACK_MODEL_STRONG"):
-            if model := getattr(self, key):
+        for key, model in (
+            ("LLM_FALLBACK_MODEL_FAST", self.LLM_FALLBACK_MODEL_FAST),
+            ("LLM_FALLBACK_MODEL_STRONG", self.LLM_FALLBACK_MODEL_STRONG),
+        ):
+            if model:
                 _require_model_shape(self.LLM_FALLBACK_PROVIDER, model, key)
         return self
 

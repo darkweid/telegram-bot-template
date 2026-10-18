@@ -172,7 +172,7 @@ async def test_both_providers_get_the_configured_effort_of_each_tier(
         assert isinstance(client.fallback.inner, OpenRouterLLMClient)
         expected = {ModelTier.FAST: "low", ModelTier.STRONG: "high"}
         assert dict(client.primary.inner._efforts) == expected
-        assert dict(client.fallback.inner._efforts) == expected
+        assert client.fallback.inner._efforts is client.primary.inner._efforts
     finally:
         await container.close()
 

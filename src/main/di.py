@@ -373,6 +373,7 @@ def _tier_efforts(llm: LLMConfig) -> Mapping[ModelTier, Effort]:
 def _build_adapter(
     name: LLMProviderName,
     models: Mapping[ModelTier, str],
+    efforts: Mapping[ModelTier, Effort],
     llm: LLMConfig,
     pricing: PricingTable,
 ) -> AnthropicLLMClient | OpenRouterLLMClient:
@@ -383,7 +384,7 @@ def _build_adapter(
                     llm.ANTHROPIC_API_KEY.get_secret_value(), "ANTHROPIC_API_KEY"
                 ),
                 models=models,
-                efforts=_tier_efforts(llm),
+                efforts=efforts,
                 pricing=pricing,
                 timeout_seconds=llm.LLM_TIMEOUT_SECONDS,
                 max_retries=llm.LLM_MAX_RETRIES,
@@ -394,7 +395,7 @@ def _build_adapter(
                     llm.OPENROUTER_API_KEY.get_secret_value(), "OPENROUTER_API_KEY"
                 ),
                 models=models,
-                efforts=_tier_efforts(llm),
+                efforts=efforts,
                 app_url=llm.OPENROUTER_APP_URL,
                 app_title=llm.OPENROUTER_APP_TITLE,
                 timeout_seconds=llm.LLM_TIMEOUT_SECONDS,
@@ -407,12 +408,13 @@ def _build_adapter(
 def _recorded_adapter(
     name: LLMProviderName,
     models: Mapping[ModelTier, str],
+    efforts: Mapping[ModelTier, Effort],
     llm: LLMConfig,
     pricing: PricingTable,
     recorder: LLMUsageRecorder,
     adapters: AsyncExitStack,
 ) -> RecordingLLMClient:
-    adapter = _build_adapter(name, models, llm, pricing)
+    adapter = _build_adapter(name, models, efforts, llm, pricing)
     adapters.push_async_callback(adapter.aclose)
     return RecordingLLMClient(
         adapter,
@@ -454,10 +456,13 @@ class LLMProvider(Provider):
             return
         # Every adapter built is closed on the way out, the primary included
         # when the fallback cannot be built.
+        # One effort per tier for both providers: effort belongs to the work.
+        efforts = _tier_efforts(llm)
         async with AsyncExitStack() as adapters:
             primary = _recorded_adapter(
                 llm.LLM_PROVIDER,
                 _tier_models(llm.LLM_MODEL, llm.LLM_MODEL_FAST, llm.LLM_MODEL_STRONG),
+                efforts,
                 llm,
                 pricing,
                 recorder,
@@ -473,6 +478,7 @@ class LLMProvider(Provider):
                     llm.LLM_FALLBACK_MODEL_FAST,
                     llm.LLM_FALLBACK_MODEL_STRONG,
                 ),
+                efforts,
                 llm,
                 pricing,
                 recorder,
