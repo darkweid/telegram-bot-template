@@ -210,6 +210,7 @@ class RecordingLLMClient:
         self._log_content = log_content
 
     async def complete(self, request: LLMRequest) -> LLMResponse:
+        self._log_call(request)
         started = time.perf_counter()
         try:
             response = await self.inner.complete(request)
@@ -225,6 +226,7 @@ class RecordingLLMClient:
     async def structured[T: BaseModel](
         self, request: LLMRequest, output: type[T]
     ) -> StructuredResponse[T]:
+        self._log_call(request)
         started = time.perf_counter()
         try:
             result = await self.inner.structured(request, output)
@@ -236,6 +238,17 @@ class RecordingLLMClient:
             raise
         await self._record_success(request, result.response)
         return result
+
+    def _log_call(self, request: LLMRequest) -> None:
+        """The line before the call: a hung provider leaves this line and no
+        `report_llm_call` line after it."""
+        logger.debug(
+            "LLM call purpose=%s provider=%s model=%s tier=%s",
+            request.purpose,
+            self._provider,
+            request.model or self.models[request.tier],
+            request.tier,
+        )
 
     async def _record_success(self, request: LLMRequest, response: LLMResponse) -> None:
         if self._log_content:

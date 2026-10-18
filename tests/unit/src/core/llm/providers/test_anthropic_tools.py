@@ -306,6 +306,42 @@ async def test_a_tool_call_cut_at_max_tokens_is_an_output_error(
     assert caught.value.usage.cost_usd == Decimal("0.004")
 
 
+async def test_a_cut_tool_call_names_the_tool(server: ScriptedLLMServer) -> None:
+    """The tool whose arguments did not fit is what tells a developer which
+    limit to raise; its cut arguments may hold user text and stay out."""
+    server.reply(
+        anthropic_message(
+            anthropic_tool_use("lookup", {"query": "SECRET-ARG-7731"}),
+            stop_reason="max_tokens",
+        )
+    )
+
+    with pytest.raises(LLMOutputError) as caught:
+        await make_client(server).complete(request())
+
+    assert caught.value.detail == "tool call cut at max_tokens: tool=lookup"
+    assert "SECRET-ARG-7731" not in str(caught.value)
+
+
+async def test_a_cut_call_of_a_tool_not_in_the_request_is_unknown(
+    server: ScriptedLLMServer,
+) -> None:
+    """A name the request did not offer is model output and may echo user
+    text."""
+    server.reply(
+        anthropic_message(
+            anthropic_tool_use("SECRET-ARG-7731", {"query": "ri"}),
+            stop_reason="max_tokens",
+        )
+    )
+
+    with pytest.raises(LLMOutputError) as caught:
+        await make_client(server).complete(request())
+
+    assert caught.value.detail == "tool call cut at max_tokens: tool=<unknown>"
+    assert "SECRET-ARG-7731" not in str(caught.value)
+
+
 async def test_text_cut_at_max_tokens_is_still_an_answer(
     server: ScriptedLLMServer,
 ) -> None:

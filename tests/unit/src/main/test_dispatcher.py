@@ -19,6 +19,10 @@ from src.core.telegram.middlewares.callback_answer import (
 )
 from src.core.telegram.middlewares.throttling import ThrottlingMiddleware
 from src.core.telegram.middlewares.update_context import UpdateContextMiddleware
+from src.core.telegram.middlewares.update_log import (
+    HandlerNameMiddleware,
+    UpdateLogMiddleware,
+)
 from src.core.telegram.roles import Roles
 from src.main.config import Config
 from src.main.dispatcher import create_dispatcher
@@ -40,19 +44,37 @@ async def test_middlewares_run_in_the_documented_order(
             UserContextMiddleware,
             FSMContextMiddleware,
             UpdateContextMiddleware,
+            UpdateLogMiddleware,
             ContainerMiddleware,
             UserMiddleware,
             UserLocaleMiddleware,
             BanMiddleware,
         ]
         assert [type(m) for m in running.dp.callback_query.middleware] == [
+            HandlerNameMiddleware,
             SkipAwareCallbackAnswerMiddleware,
             ThrottlingMiddleware,
         ]
         assert [type(m) for m in running.dp.message.middleware] == [
-            ThrottlingMiddleware
+            HandlerNameMiddleware,
+            ThrottlingMiddleware,
         ]
         assert isinstance(running.dp.fsm.storage, MemoryStorage)
+
+
+async def test_every_telegram_observer_names_its_handler_first(
+    settings: Config, i18n: I18n
+) -> None:
+    """A Telegram observer without the name middleware, or with it behind a
+    middleware that stops the update, leaves its updates unnamed in the trace;
+    the internal observers have no handler to name."""
+    async with running_bot(settings, i18n) as running:
+        for name, observer in running.dp.observers.items():
+            kinds = [type(m) for m in observer.middleware]
+            if name in {"update", "error"}:
+                assert HandlerNameMiddleware not in kinds, name
+            else:
+                assert kinds[:1] == [HandlerNameMiddleware], name
 
 
 async def test_the_bot_asks_only_for_the_updates_it_handles(

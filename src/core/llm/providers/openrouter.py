@@ -41,6 +41,7 @@ from src.core.llm.errors import (
 from src.core.llm.reporting import billed_usage, report_llm_call
 from src.core.llm.structured import validated_with_repair
 from src.core.llm.types import (
+    UNKNOWN_TOOL_NAME,
     AnswerBlock,
     ContentBlock,
     ImageBlock,
@@ -158,7 +159,12 @@ class OpenRouterLLMClient:
         )
         latency_ms = int((time.perf_counter() - started) * 1000)
         try:
-            return _response(completion, structured=structured, latency_ms=latency_ms)
+            return _response(
+                completion,
+                structured=structured,
+                latency_ms=latency_ms,
+                tool_names=frozenset(tool.name for tool in request.tools),
+            )
         except (AttributeError, TypeError, ValueError):
             raise LLMUnavailable(MALFORMED_COMPLETION, provider=_PROVIDER) from None
 
@@ -412,7 +418,11 @@ def _stop(reason: str | None) -> LLMStop:
 
 
 def _response(
-    completion: ChatCompletion, *, structured: bool, latency_ms: int
+    completion: ChatCompletion,
+    *,
+    structured: bool,
+    latency_ms: int,
+    tool_names: frozenset[str],
 ) -> LLMResponse:
     choice = first_choice(completion)
     finish_reason: str | None = choice.finish_reason
@@ -429,7 +439,7 @@ def _response(
         # so neither is attempted. The answer was billed.
         raise LLMOutputError(
             (
-                "tool call cut at max_tokens"
+                f"tool call cut at max_tokens: tool={_cut_name(tool_calls, tool_names)}"
                 if tool_calls
                 else "structured output cut at max_tokens"
             ),
@@ -463,6 +473,19 @@ def _response(
         stop_reason=finish_reason,
         latency_ms=latency_ms,
     )
+
+
+def _cut_name(
+    calls: Sequence[ChatCompletionMessageToolCallUnion], tool_names: frozenset[str]
+) -> str:
+    """The first call's name when the request offered it, or the placeholder:
+    any other name is model output."""
+    first = calls[0]
+    if isinstance(first, ChatCompletionMessageToolCall):
+        name = first.function.name
+        if isinstance(name, str) and name in tool_names:
+            return name
+    return UNKNOWN_TOOL_NAME
 
 
 def _tool_use(call: ChatCompletionMessageToolCallUnion) -> ToolUseBlock:

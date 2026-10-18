@@ -232,3 +232,30 @@ def test_task_arguments_stay_out_of_debug_logs(
         root.setLevel(saved_level)
         for name, level in saved_levels.items():
             logging.getLogger(name).setLevel(level)
+
+
+@pytest.mark.parametrize("level", [logging.DEBUG, logging.INFO])
+def test_aiogram_update_lines_stay_out_below_warning(
+    monkeypatch: pytest.MonkeyPatch, level: int
+) -> None:
+    """aiogram logs every update at INFO; production on INFO must not write a
+    line per update, and at DEBUG the update line of our own replaces it."""
+    root = logging.getLogger()
+    event_logger = logging.getLogger("aiogram.event")
+    saved_handlers, saved_level = root.handlers[:], root.level
+    saved_event_level = event_logger.level
+    saved_levels = {
+        name: logging.getLogger(name).level for name in loggers.ARGUMENT_LOGGING_LOGGERS
+    }
+    monkeypatch.setattr(loggers, "log_level", level)
+    try:
+        root.handlers.clear()
+        loggers.setup_logging()
+        assert event_logger.level >= logging.WARNING
+        assert not event_logger.isEnabledFor(logging.INFO)
+    finally:
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
+        event_logger.setLevel(saved_event_level)
+        for name, saved in saved_levels.items():
+            logging.getLogger(name).setLevel(saved)

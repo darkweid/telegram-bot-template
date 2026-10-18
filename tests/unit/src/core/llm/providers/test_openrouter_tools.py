@@ -324,6 +324,44 @@ async def test_a_tool_call_cut_at_max_tokens_is_an_output_error(
     assert caught.value.usage.cost_usd == Decimal("0.000123")
 
 
+async def test_a_cut_tool_call_names_the_tool(server: ScriptedLLMServer) -> None:
+    """The tool whose arguments did not fit is what tells a developer which
+    limit to raise; its cut arguments may hold user text and stay out."""
+    server.reply(
+        openrouter_completion(
+            None,
+            tool_calls=[openrouter_tool_call("lookup", '{"query": "SECRET-ARG-7731')],
+            finish_reason="length",
+        )
+    )
+
+    with pytest.raises(LLMOutputError) as caught:
+        await make_client(server).complete(request())
+
+    assert caught.value.detail == "tool call cut at max_tokens: tool=lookup"
+    assert "SECRET-ARG-7731" not in str(caught.value)
+
+
+async def test_a_cut_call_of_a_tool_not_in_the_request_is_unknown(
+    server: ScriptedLLMServer,
+) -> None:
+    """A name the request did not offer is model output and may echo user
+    text."""
+    server.reply(
+        openrouter_completion(
+            None,
+            tool_calls=[openrouter_tool_call("SECRET-ARG-7731", '{"query": "ri')],
+            finish_reason="length",
+        )
+    )
+
+    with pytest.raises(LLMOutputError) as caught:
+        await make_client(server).complete(request())
+
+    assert caught.value.detail == "tool call cut at max_tokens: tool=<unknown>"
+    assert "SECRET-ARG-7731" not in str(caught.value)
+
+
 async def test_a_tool_call_that_is_not_a_function_call_is_unavailable(
     server: ScriptedLLMServer,
 ) -> None:

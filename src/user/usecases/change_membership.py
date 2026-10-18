@@ -1,3 +1,4 @@
+from loggers import get_logger
 from src.core.cache.interface import Cache
 from src.core.database.uow import SQLAlchemyUnitOfWork
 from src.core.events.schemas import Actor
@@ -6,6 +7,8 @@ from src.user.cache import invalidate_user_after_commit
 from src.user.events import UserRegistered
 from src.user.repositories import UserRepository
 from src.user.schemas import TelegramProfile
+
+logger = get_logger(__name__)
 
 
 class ChangeMembershipUseCase:
@@ -43,3 +46,4 @@ class ChangeMembershipUseCase:
                 await self._users.set_reachable(uow.session, profile.id, False, now)
             invalidate_user_after_commit(uow, self._cache, profile.id)
             await uow.commit()
+        logger.info("Membership changed user_id=%s is_member=%s", profile.id, is_member)

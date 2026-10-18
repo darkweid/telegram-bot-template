@@ -122,6 +122,9 @@ def setup_logging() -> None:
     # LOG_LEVEL=DEBUG they would reach stdout.
     for name in ARGUMENT_LOGGING_LOGGERS:
         logging.getLogger(name).setLevel(max(log_level, logging.INFO))
+    # aiogram's per-update INFO line; the update line of UpdateLogMiddleware
+    # replaces it at DEBUG, and production on INFO writes no line per update.
+    logging.getLogger("aiogram.event").setLevel(max(log_level, logging.WARNING))
     root = logging.getLogger()
     if any(
         isinstance(f, UpdateContextFilter) for h in root.handlers for f in h.filters

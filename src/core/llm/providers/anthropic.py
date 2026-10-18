@@ -44,6 +44,7 @@ from src.core.llm.errors import (
 from src.core.llm.reporting import billed_usage, report_llm_call
 from src.core.llm.structured import validated_with_repair
 from src.core.llm.types import (
+    UNKNOWN_TOOL_NAME,
     AnswerBlock,
     ContentBlock,
     ImageBlock,
@@ -219,6 +220,7 @@ class AnthropicLLMClient:
                 model=model,
                 structured=output_format is not None,
                 latency_ms=latency_ms,
+                tool_names=frozenset(tool.name for tool in request.tools),
             )
         except (AttributeError, TypeError):
             # The SDK builds the message without validating it, so a JSON body
@@ -229,7 +231,13 @@ class AnthropicLLMClient:
             ) from None
 
     def _response(
-        self, message: Message, *, model: str, structured: bool, latency_ms: int
+        self,
+        message: Message,
+        *,
+        model: str,
+        structured: bool,
+        latency_ms: int,
+        tool_names: frozenset[str],
     ) -> LLMResponse:
         tokens = LLMUsage(
             input_tokens=message.usage.input_tokens,
@@ -252,19 +260,22 @@ class AnthropicLLMClient:
         stop = _stop(message.stop_reason)
         # Decided from the raw blocks, before they are parsed: the arguments
         # of a cut call may not even be an object.
-        cut_call = stop == "max_tokens" and any(
-            item.type == "tool_use" for item in message.content
+        cut_calls = (
+            [item for item in message.content if item.type == "tool_use"]
+            if stop == "max_tokens"
+            else []
         )
-        if stop == "max_tokens" and (structured or cut_call):
+        if stop == "max_tokens" and (structured or cut_calls):
             # Truncated JSON fails validation again on a repair attempt that
             # has even less room left, and a cut tool call carries half its
             # arguments, so neither is attempted. The answer was billed.
+            if cut_calls:
+                name = _offered_name(getattr(cut_calls[0], "name", None), tool_names)
+                detail = f"tool call cut at max_tokens: tool={name}"
+            else:
+                detail = "structured output cut at max_tokens"
             raise LLMOutputError(
-                (
-                    "tool call cut at max_tokens"
-                    if cut_call
-                    else "structured output cut at max_tokens"
-                ),
+                detail,
                 provider=_PROVIDER,
                 usage=usage,
             )
@@ -455,3 +466,11 @@ def _output_config(
     if output_format is not None:
         config["format"] = output_format
     return config or omit
+
+
+def _offered_name(name: object, tool_names: frozenset[str]) -> str:
+    """The name of a tool the request offered, or the placeholder: any other
+    name is model output."""
+    if isinstance(name, str) and name in tool_names:
+        return name
+    return UNKNOWN_TOOL_NAME

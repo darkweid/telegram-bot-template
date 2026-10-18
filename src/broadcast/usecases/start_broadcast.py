@@ -2,12 +2,15 @@ from uuid import UUID
 
 import uuid6
 
+from loggers import get_logger
 from src.broadcast.exceptions import BroadcastInProgressError
 from src.broadcast.repositories import BroadcastRepository
 from src.broadcast.task_names import RUN_BROADCAST
 from src.core.database.uow import SQLAlchemyUnitOfWork
 from src.core.utils.datetime_utils import get_utc_now
 from src.user.repositories import UserRepository
+
+logger = get_logger(__name__)
 
 
 class StartBroadcastUseCase:
@@ -62,4 +65,7 @@ class StartBroadcastUseCase:
             )
             await uow.enqueue_task(RUN_BROADCAST, broadcast_id=str(broadcast_id))
             await uow.commit()
+        logger.info(
+            "Broadcast started broadcast_id=%s recipients=%d", broadcast_id, total
+        )
         return broadcast_id

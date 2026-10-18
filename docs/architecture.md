@@ -35,8 +35,8 @@ The path of one update through the layers:
 
 ```mermaid
 flowchart LR
-    U[Update] --> MW["Outer middlewares<br/>context · dishka scope · user · locale · ban"]
-    MW --> IM["Inner middlewares<br/>callback answer · throttling"]
+    U[Update] --> MW["Outer middlewares<br/>context · update log · dishka scope · user · locale · ban"]
+    MW --> IM["Inner middlewares<br/>handler name · callback answer · throttling"]
     IM --> H[Handler]
     H -->|FromDishka| UC[Use case]
     UC --> S[Service]
@@ -271,6 +271,24 @@ flowchart LR
 
 What happens to the row after the commit (publishing, sweeping, retention,
 duplicate deliveries) is in [the outbox](background-jobs.md#the-outbox).
+
+## Logs
+
+Every line goes to stdout, text or JSON (`LOG_JSON`), stamped with the update
+id and the user id. The levels split by what a line is for:
+
+- `DEBUG` - how the work went: one line per update (its handler, outcome and
+  duration), per background job, per agent step, per tool and per model call;
+  a refusal a bot adds (a stale button, a run already in progress) belongs
+  here too;
+- `INFO` - what cost money or changed a user's data: one line per action,
+  with ids and enum values; a use case that writes logs it after the commit;
+- `WARNING` and `ERROR` - degradation and failures.
+
+No level carries content: no message text, names, tool arguments, prompts or
+model answers. `LLM_LOG_CONTENT` is the one exception, for local debugging
+([usage and cost](llm.md#usage-and-cost)). aiogram's own line per
+update stays out below `WARNING`: the update line above replaces it.
 
 ## Import contracts
 

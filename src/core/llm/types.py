@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 import re
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import BaseModel, JsonValue
 
@@ -102,6 +102,11 @@ class LLMMessage:
                 raise ValueError(
                     f"{type(block).__name__} cannot be part of a {self.role} message"
                 )
+
+
+# How a log line or an error names a tool the request did not offer: the name
+# a model wrote is model output and may echo user text.
+UNKNOWN_TOOL_NAME: Final = "<unknown>"
 
 
 @dataclass(frozen=True, slots=True)

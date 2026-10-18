@@ -1,3 +1,4 @@
+import logging
 from unittest.mock import AsyncMock
 
 import pytest
@@ -11,6 +12,9 @@ from src.user.schemas import UserProfile
 from src.user.usecases.set_locale import SetLocaleUseCase
 from tests.factories.users import build_cache, build_user_snapshot
 from tests.fakes.db import FakeAsyncSession
+from tests.helpers.logs import captured_logs
+
+LOGGER = "src.user.usecases.set_locale"
 
 
 def _use_case(
@@ -71,3 +75,22 @@ async def test_a_failed_commit_keeps_the_snapshot() -> None:
     with pytest.raises(ConnectionError):
         await _use_case(session, users, cache).execute(1, "ru")
     assert await cache.get(user_cache_key(1), model=UserProfile) is not None
+
+
+async def test_a_saved_locale_logs_one_outcome_line() -> None:
+    """A change to the user's data leaves one INFO line: ids and the code."""
+    session, users = FakeAsyncSession(), AsyncMock(spec=UserRepository)
+    with captured_logs(LOGGER) as records:
+        await _use_case(session, users).execute(1, "ru")
+    assert [(r.levelno, r.getMessage()) for r in records] == [
+        (logging.INFO, "Locale set user_id=1 locale=ru")
+    ]
+
+
+async def test_a_rolled_back_locale_change_logs_nothing() -> None:
+    """The line says what was stored; a failed commit stored nothing."""
+    session, users = FakeAsyncSession(), AsyncMock(spec=UserRepository)
+    session.commit.side_effect = ConnectionError("database down")
+    with captured_logs(LOGGER) as records, pytest.raises(ConnectionError):
+        await _use_case(session, users).execute(1, "ru")
+    assert records == []

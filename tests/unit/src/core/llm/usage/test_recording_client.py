@@ -34,6 +34,11 @@ class Answer(BaseModel):
     summary: str
 
 
+def _info(records: list[logging.LogRecord]) -> list[logging.LogRecord]:
+    """The INFO and higher records: the DEBUG line before each call aside."""
+    return [record for record in records if record.levelno >= logging.INFO]
+
+
 def _client(
     inner: FakeLLMClient, *, log_content: bool = False
 ) -> tuple[RecordingLLMClient, AsyncMock]:
@@ -141,7 +146,7 @@ async def test_content_stays_out_of_the_logs_by_default() -> None:
     client, _ = _client(FakeLLMClient())
     with captured_logs("src.core.llm.usage.recording") as records:
         await client.complete(REQUEST)
-    assert records == []
+    assert _info(records) == []
 
 
 async def test_log_content_shows_the_exchange_for_local_debugging() -> None:
@@ -150,7 +155,7 @@ async def test_log_content_shows_the_exchange_for_local_debugging() -> None:
     client, _ = _client(inner, log_content=True)
     with captured_logs("src.core.llm.usage.recording") as records:
         await client.complete(REQUEST)
-    [record] = records
+    [record] = _info(records)
     message = record.getMessage()
     assert "be brief" in message
     assert "secret note" in message
@@ -208,7 +213,7 @@ async def test_log_content_names_images_and_provider_blocks_without_their_bytes(
     )
     with captured_logs("src.core.llm.usage.recording") as records:
         await client.complete(request)
-    message = records[0].getMessage()
+    message = _info(records)[0].getMessage()
     assert "<image image/png 17 bytes>" in message
     assert "PNG-secret" not in message
     assert "<provider anthropic" in message
@@ -315,7 +320,7 @@ async def test_a_failed_record_of_a_cancelled_call_does_not_replace_the_cancel()
     recorder.record.side_effect = RuntimeError("database is gone")
     with captured_logs("src.core.llm.usage.recording") as records:
         await _cancel_call(client, inner, REQUEST)
-    assert [r.getMessage() for r in records] == [
+    assert [r.getMessage() for r in _info(records)] == [
         "Cancelled LLM call not recorded: RuntimeError"
     ]
 
@@ -335,7 +340,7 @@ async def test_a_hung_record_of_a_cancelled_call_gives_up_after_its_bound(
     recorder.record.side_effect = hang
     with captured_logs("src.core.llm.usage.recording") as records:
         await _cancel_call(client, inner, REQUEST)
-    assert [r.getMessage() for r in records] == [
+    assert [r.getMessage() for r in _info(records)] == [
         "Cancelled LLM call not recorded: TimeoutError"
     ]
 
@@ -426,6 +431,32 @@ async def test_a_hung_record_cut_by_a_cancel_gives_up_after_its_bound(
                 await task
     assert not slow.finished
     recorder.record.assert_awaited_once()
-    assert [r.getMessage() for r in records] == [
+    assert [r.getMessage() for r in _info(records)] == [
         "LLM call cut while recorded, not recorded: TimeoutError"
     ]
+
+
+@pytest.mark.parametrize("structured", [False, True])
+async def test_each_call_logs_a_debug_line_before_sending(structured: bool) -> None:
+    """A hung provider leaves no report line; the line before the call says
+    which call it was, without the prompt."""
+    inner = FakeLLMClient()
+    request = replace(
+        REQUEST,
+        messages=[LLMMessage(role="user", content="SECRET-ARG-7731")],
+        tier=ModelTier.FAST,
+    )
+    client, _ = _client(inner)
+    with captured_logs("src.core.llm.usage.recording") as records:
+        if structured:
+            inner.queue_structured(Answer(summary="ok"))
+            await client.structured(request, Answer)
+        else:
+            await client.complete(request)
+    [record] = records
+    assert record.levelno == logging.DEBUG
+    assert record.getMessage() == (
+        "LLM call purpose=note_summary provider=anthropic"
+        " model=claude-haiku-5-5 tier=fast"
+    )
+    assert all("SECRET-ARG-7731" not in str(arg) for arg in record.args or ())

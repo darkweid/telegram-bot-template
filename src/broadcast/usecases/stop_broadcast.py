@@ -1,7 +1,10 @@
 from uuid import UUID
 
+from loggers import get_logger
 from src.broadcast.repositories import BroadcastRepository
 from src.core.database.uow import SQLAlchemyUnitOfWork
+
+logger = get_logger(__name__)
 
 
 class StopBroadcastUseCase:
@@ -18,4 +21,6 @@ class StopBroadcastUseCase:
         async with self._uow as uow:
             requested = await self._broadcasts.request_stop(uow.session, broadcast_id)
             await uow.commit()
+        if requested:
+            logger.info("Broadcast stopped broadcast_id=%s", broadcast_id)
         return requested

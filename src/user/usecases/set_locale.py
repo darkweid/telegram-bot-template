@@ -1,9 +1,12 @@
+from loggers import get_logger
 from src.core.cache.interface import Cache
 from src.core.database.uow import SQLAlchemyUnitOfWork
 from src.core.locales import SUPPORTED_LOCALES
 from src.user.cache import invalidate_user_after_commit
 from src.user.exceptions import UnsupportedLocaleError
 from src.user.repositories import UserRepository
+
+logger = get_logger(__name__)
 
 
 class SetLocaleUseCase:
@@ -21,3 +24,4 @@ class SetLocaleUseCase:
             await self._users.set_locale(uow.session, user_id, locale)
             invalidate_user_after_commit(uow, self._cache, user_id)
             await uow.commit()
+        logger.info("Locale set user_id=%s locale=%s", user_id, locale)
