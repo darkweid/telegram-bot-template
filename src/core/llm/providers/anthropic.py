@@ -98,8 +98,11 @@ class AnthropicLLMClient:
     "tool" and "any" with a 400. `LLMRequest.temperature` is not sent: the current
     models reject sampling parameters and the SDK no longer accepts them.
 
-    Tools go out strict with `disable_parallel_tool_use`; `tool_choice` "any"
-    and "tool" are not offered, for the same 400. Thinking is not requested:
+    Tools go out with closed schemas but not strict: the API compiles all
+    strict tools of a request into one grammar and answers 400 once it is too
+    large, so the caller validates each call (the agent loop does). They carry
+    `disable_parallel_tool_use`; `tool_choice` "any" and "tool" are not
+    offered, for the same 400 as above. Thinking is not requested:
     the current models think on their own, and their signed blocks come back
     as `ProviderBlock`s.
     """
@@ -448,7 +451,6 @@ def _tools(request: LLMRequest) -> list[ToolParam] | Omit:
             name=tool.name,
             description=tool.description,
             input_schema=transform_schema(tool.args),
-            strict=True,
         )
         for tool in request.tools
     ]

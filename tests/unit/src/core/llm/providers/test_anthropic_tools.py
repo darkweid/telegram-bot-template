@@ -75,11 +75,14 @@ def make_client(
     )
 
 
-async def test_tools_go_out_strict_with_one_call_per_answer(
+async def test_tools_go_out_closed_but_not_strict_with_one_call_per_answer(
     server: ScriptedLLMServer,
 ) -> None:
-    """Strict mode holds the call to the schema; a length limit in the schema
-    would make some providers refuse it, so it stays a validator."""
+    """Anthropic compiles every strict tool of a request into one grammar and
+    answers 400 once it grows too large, which a seven-tool agent reached: the
+    schema stays closed and the loop validates each call instead. A length
+    limit in the schema would make some providers refuse it, so it stays a
+    validator."""
     server.reply(anthropic_message(anthropic_text("ok")))
 
     await make_client(server).complete(request())
@@ -88,7 +91,7 @@ async def test_tools_go_out_strict_with_one_call_per_answer(
     [tool] = body["tools"]
     assert tool["name"] == "lookup"
     assert tool["description"] == "Find a food by name."
-    assert tool["strict"] is True
+    assert "strict" not in tool
     assert tool["input_schema"]["required"] == ["query", "limit"]
     assert tool["input_schema"]["additionalProperties"] is False
     assert "maxLength" not in str(tool["input_schema"])

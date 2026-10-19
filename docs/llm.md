@@ -190,9 +190,13 @@ reason.
 ## Tools
 
 A tool is an `LLMTool(name, description, args)`, where `args` is a pydantic
-model. Both APIs get its schema in strict mode, so every field is required
-(an optional one is `T | None` with no default) and no other key is
-accepted; put length limits in `field_validator`s, as for structured output.
+model. Its schema is closed: every field is required (an optional one is
+`T | None` with no default) and no other key is accepted; put length limits
+in `field_validator`s, as for structured output. OpenRouter gets it in strict
+mode. Anthropic does not: it compiles every strict tool of a request into one
+grammar and answers 400 once that grammar is too large, which a handful of
+tools with nested arguments reaches, so the model's call is held to the
+schema only by validation.
 Names match `^[a-zA-Z0-9_-]{1,64}$` and are unique within a request.
 
 The model answers with `stop == "tool_use"` and one or more `ToolUseBlock`s
