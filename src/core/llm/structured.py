@@ -100,7 +100,8 @@ def _repair_request(
 
 
 def combine_usage(first: LLMUsage, second: LLMUsage) -> LLMUsage:
-    """Usage of a call that took a repair attempt: both requests were billed.
+    """Usage of a call that took two requests (a repair attempt, a paused
+    turn resent): both were billed.
 
     The cost stays unknown if either attempt's cost is unknown, rather than
     reporting part of it as the whole.
