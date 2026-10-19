@@ -249,6 +249,37 @@ provider's blocks.
 `run_agent` (see [Agent loop](#agent-loop)) runs this loop for you; write it
 by hand only when the loop does not fit.
 
+## Web search
+
+`LLMRequest(web_search=WebSearch(max_uses=3))` lets the provider search the
+web on its side during the call. `max_uses` is a cap from 1 to
+`WEB_SEARCH_MAX_USES` (10); `allowed_domains` limits the results to the sites
+named. The pages come back in `response.sources` as `WebSource(url, title)`,
+each URL once, and `run_agent` gathers them over every step into
+`AgentRun.sources`. A caller that takes a URL from the model's answer checks
+it against these: the model may name a page it never saw.
+
+- **Anthropic** gets the `web_search_20260209` server tool, callable by the
+  model directly only. Its calls and results come back as `ProviderBlock`s
+  and go back in the history unchanged. A failed search (too many requests,
+  `max_uses` reached) arrives inside a normal answer and simply adds no
+  source. A turn the API pauses mid-search is resent up to twice and
+  returned as one answer.
+- **OpenRouter** gets the `web` plugin with five results. It searches once
+  per request and ignores `max_uses`; `allowed_domains` goes out as
+  `include_domains`. Sources come from the answer's URL citations.
+
+Each search is billed apart from the tokens: `usage.web_searches` counts
+them and `cost_usd` includes them ($0.01 each on Anthropic, as OpenRouter
+reports it there); an unpriced model keeps `cost_usd` None. The call's log
+line gains `web_searches=N` and nothing else: queries, URLs and titles are
+user data and never reach a log line, an error or Sentry.
+
+`structured()` refuses a request with `web_search` with `ValueError`.
+A search can be slower than a plain answer: `timeout_seconds` on the request
+replaces `LLM_TIMEOUT_SECONDS` for every attempt of that call, the
+fallback's included, and its expiry is an `LLMTimeout` like any other.
+
 ## Agent loop
 
 `run_agent` (`src/core/llm/agent.py`) asks the model, runs the tools it
