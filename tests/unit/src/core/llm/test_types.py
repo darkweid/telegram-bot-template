@@ -8,6 +8,7 @@ from src.core.llm.enums import LLMProviderName, ModelTier
 from src.core.llm.types import (
     MAX_IMAGE_BYTES,
     PURPOSE_MAX_LENGTH,
+    WEB_SEARCH_DOMAINS_MAX,
     WEB_SEARCH_MAX_USES,
     ImageBlock,
     LLMMessage,
@@ -209,7 +210,19 @@ def test_web_search_takes_the_bounds(max_uses: int) -> None:
 
 @pytest.mark.parametrize(
     "domain",
-    ["", "https://example.com", "example.com/path", "exa mple.com", "localhost"],
+    [
+        "",
+        "https://example.com",
+        "example.com/path",
+        "exa mple.com",
+        "localhost",
+        "пример.рф",
+        "-example.com",
+        "example-.com",
+        "127.0.0.1",
+        "exa_mple.com",
+        f"{'a' * 64}.com",
+    ],
 )
 def test_an_allowed_domain_must_be_a_host_name(domain: str) -> None:
     """The providers take bare domains; anything else is the caller's bug, and
@@ -218,9 +231,22 @@ def test_an_allowed_domain_must_be_a_host_name(domain: str) -> None:
         WebSearch(max_uses=1, allowed_domains=(domain,))
 
 
-@pytest.mark.parametrize("domain", ["example.com", "shop.example.co.uk", "пример.рф"])
+@pytest.mark.parametrize(
+    "domain",
+    ["example.com", "shop.example.co.uk", "xn--e1afmkfd.xn--p1ai", "Ex-1.example.org"],
+)
 def test_a_host_name_is_an_allowed_domain(domain: str) -> None:
     assert WebSearch(max_uses=1, allowed_domains=(domain,)).allowed_domains == (domain,)
+
+
+def test_allowed_domains_are_bounded() -> None:
+    """Anthropic refuses a longer list with a 400."""
+    domains = tuple(f"site{n}.example" for n in range(WEB_SEARCH_DOMAINS_MAX + 1))
+
+    with pytest.raises(ValueError, match="allowed_domains"):
+        WebSearch(max_uses=1, allowed_domains=domains)
+
+    assert WebSearch(max_uses=1, allowed_domains=domains[:-1]).allowed_domains
 
 
 def test_unique_sources_keep_the_first_of_each_url() -> None:

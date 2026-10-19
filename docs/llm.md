@@ -83,7 +83,8 @@ request's history needs it. An `LLMRequest` carries:
   get it again.
 
 A malformed request (no purpose, no messages, a purpose too long, a timeout
-that is not positive, an allowed domain that is not a host name) raises
+that is not positive, an allowed domain that is not an ASCII host name, more than
+`WEB_SEARCH_DOMAINS_MAX` (64) of them) raises
 `ValueError` when it is built: it is a bug in the caller, not an outage to
 retry or fail over.
 
@@ -261,7 +262,9 @@ by hand only when the loop does not fit.
 `LLMRequest(web_search=WebSearch(max_uses=3))` lets the provider search the
 web on its side during the call. `max_uses` is a cap from 1 to
 `WEB_SEARCH_MAX_USES` (10); `allowed_domains` limits the results to the sites
-named, as bare host names (`example.com`, no scheme or path). The pages come back in `response.sources` as `WebSource(url, title)`,
+named, as bare ASCII host names (`example.com`, no scheme, path or IP
+address; an international domain in its `xn--` form), at most
+`WEB_SEARCH_DOMAINS_MAX` (64). The pages come back in `response.sources` as `WebSource(url, title)`,
 each URL once, and `run_agent` gathers them over every step into
 `AgentRun.sources`. A caller that takes a URL from the model's answer checks
 it against these: the model may name a page it never saw.

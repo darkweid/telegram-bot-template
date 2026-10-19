@@ -25,10 +25,14 @@ type LLMStop = Literal["end", "tool_use", "max_tokens"]
 # Each search is billed apart from the tokens; the bound keeps one call's
 # spend within reason whatever a caller asks for.
 WEB_SEARCH_MAX_USES: Final = 10
-# A host name with no scheme, path or spaces: both providers take a bare
-# domain, and a URL in its place is the caller's bug, refused before it is
-# sent rather than read as an outage.
-_DOMAIN = re.compile(r"[\w-]+(\.[\w-]+)+")
+# Anthropic's domain-list rules, the stricter of the two providers': an ASCII
+# host name (an international one in its xn-- form) of letter-digit-hyphen
+# labels that neither start nor end with a hyphen, no IP address, at most 64
+# per list. Anything else is the caller's bug, refused before it is sent: the
+# 400 it gets otherwise would read as an outage and switch to the fallback.
+WEB_SEARCH_DOMAINS_MAX: Final = 64
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_DOMAIN = re.compile(rf"(?:{_LABEL}\.)+(?=[A-Za-z0-9-]*[A-Za-z]){_LABEL}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +143,8 @@ class WebSearch:
     """Searches the provider runs on its side during one call. `max_uses` is
     a cap, not a count: the model may search fewer times; OpenRouter's plugin
     ignores it and searches once per request. `allowed_domains` are bare
-    host names such as `example.com`; empty means any site."""
+    ASCII host names such as `example.com` (`xn--` for an international one);
+    empty means any site."""
 
     max_uses: int
     allowed_domains: tuple[str, ...] = ()
@@ -147,6 +152,10 @@ class WebSearch:
     def __post_init__(self) -> None:
         if not 1 <= self.max_uses <= WEB_SEARCH_MAX_USES:
             raise ValueError(f"max_uses must be within 1..{WEB_SEARCH_MAX_USES}")
+        if len(self.allowed_domains) > WEB_SEARCH_DOMAINS_MAX:
+            raise ValueError(
+                f"allowed_domains may name at most {WEB_SEARCH_DOMAINS_MAX} sites"
+            )
         for domain in self.allowed_domains:
             if not _DOMAIN.fullmatch(domain):
                 raise ValueError(f"allowed domain {domain!r} is not a host name")
