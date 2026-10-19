@@ -50,8 +50,9 @@ whose `output` is an instance of a pydantic model. An `LLMResponse` holds
 `content`: text blocks, tool calls and provider blocks, in the order the model
 produced them. `text` joins the text blocks, `tool_calls` lists the calls,
 `stop` says why the answer ended (`end`, `tool_use`, `max_tokens`; the
-provider's own value stays in `stop_reason`), and `assistant_turn` is the
-answer as the next request's history needs it. An `LLMRequest` carries:
+provider's own value stays in `stop_reason`), `sources` lists the pages of a
+[web search](#web-search), and `assistant_turn` is the answer as the next
+request's history needs it. An `LLMRequest` carries:
 
 - `purpose` - a domain constant naming the caller (`NOTE_SUMMARY_PURPOSE`),
   at most 64 characters, never text a user typed. It is the key of the usage
@@ -74,9 +75,15 @@ answer as the next request's history needs it. An `LLMRequest` carries:
   value here replaces it. Anthropic gets it in `output_config`, OpenRouter as
   `reasoning.effort`. Keep it fixed across the calls of one conversation: a
   change drops the provider's cache;
-- `tools` and `tool_choice` - see [Tools](#tools).
+- `tools` and `tool_choice` - see [Tools](#tools);
+- `web_search` - see [Web search](#web-search);
+- `timeout_seconds` - None keeps `LLM_TIMEOUT_SECONDS`; a value replaces it
+  for every HTTP attempt of this call, the fallback's included. It bounds one
+  attempt, not the call: retries, a resent search turn and the fallback each
+  get it again.
 
-A malformed request (no purpose, no messages, a purpose too long) raises
+A malformed request (no purpose, no messages, a purpose too long, a timeout
+that is not positive, an allowed domain that is not a host name) raises
 `ValueError` when it is built: it is a bug in the caller, not an outage to
 retry or fail over.
 
@@ -254,7 +261,7 @@ by hand only when the loop does not fit.
 `LLMRequest(web_search=WebSearch(max_uses=3))` lets the provider search the
 web on its side during the call. `max_uses` is a cap from 1 to
 `WEB_SEARCH_MAX_USES` (10); `allowed_domains` limits the results to the sites
-named. The pages come back in `response.sources` as `WebSource(url, title)`,
+named, as bare host names (`example.com`, no scheme or path). The pages come back in `response.sources` as `WebSource(url, title)`,
 each URL once, and `run_agent` gathers them over every step into
 `AgentRun.sources`. A caller that takes a URL from the model's answer checks
 it against these: the model may name a page it never saw.
@@ -262,23 +269,37 @@ it against these: the model may name a page it never saw.
 - **Anthropic** gets the `web_search_20260209` server tool, callable by the
   model directly only. Its calls and results come back as `ProviderBlock`s
   and go back in the history unchanged. A failed search (too many requests,
-  `max_uses` reached) arrives inside a normal answer and simply adds no
-  source. A turn the API pauses mid-search is resent up to twice and
-  returned as one answer.
-- **OpenRouter** gets the `web` plugin with five results. It searches once
-  per request and ignores `max_uses`; `allowed_domains` goes out as
-  `include_domains`. Sources come from the answer's URL citations.
+  `max_uses` reached) arrives inside a normal answer and adds no source. A
+  turn the API pauses mid-search is resent up to twice, with `max_uses`
+  lowered by the searches already run so the cap holds for the whole call,
+  and returned as one answer; a turn still paused after that, or with no
+  searches left, is an `LLMOutputError` with the usage billed so far. A
+  pause whose answer does not end in a search is the answer as it is.
+  Search must be enabled for the organization in the Anthropic Console:
+  without it every such request is a 400, which reads as an outage and goes
+  to the fallback with a developer alert.
+- **OpenRouter** gets the `web` plugin on the `exa` engine with five
+  results. The engine is named because the default for Anthropic, OpenAI and
+  Google models is their native search, which ignores the result cap and
+  lets the model search any number of times. The plugin searches once per
+  request, so once per step of an agent loop, and ignores `max_uses`;
+  `allowed_domains` goes out as `include_domains`. Sources come from the
+  answer's URL citations; a malformed citation is skipped.
 
 Each search is billed apart from the tokens: `usage.web_searches` counts
 them and `cost_usd` includes them ($0.01 each on Anthropic, as OpenRouter
 reports it there); an unpriced model keeps `cost_usd` None. The call's log
 line gains `web_searches=N` and nothing else: queries, URLs and titles are
-user data and never reach a log line, an error or Sentry.
+user data and never reach a log line, an error or Sentry. The call's
+`llm_usage` row stores the cost with the searches in it, and no count of
+its own.
 
 `structured()` refuses a request with `web_search` with `ValueError`.
 A search can be slower than a plain answer: `timeout_seconds` on the request
 replaces `LLM_TIMEOUT_SECONDS` for every attempt of that call, the
-fallback's included, and its expiry is an `LLMTimeout` like any other.
+fallback's included, and its expiry is an `LLMTimeout` like any other. A
+caller with a deadline of its own sets it from what is left and keeps the
+deadline itself too: retries and resent turns can each take the full value.
 
 ## Agent loop
 
@@ -322,7 +343,8 @@ stored data.
   `final_text` is the last answer's text, `messages` the history with every
   turn the loop added, the final answer included, `usage` the sum of every
   call (`cost_usd` None when any cost was unknown, a model call the deadline
-  cut included: its `llm_usage` row has no cost). The caller decides what
+  cut included: its `llm_usage` row has no cost), `sources` the pages of
+  every step's web searches, each URL once. The caller decides what
   the user hears: after `deadline` or `steps_exhausted` with `wrote`, part of
   a change may be saved.
 - An `LLMError` ends the run and carries the run so far in
@@ -422,7 +444,7 @@ least 30, the longest period `/stats` reports), in batches of 1000.
 
 **What reaches the logs.** Prompts and answers are user data and are never
 logged. Each call logs one line: provider, model, purpose, outcome, token
-counts, cost and latency. At `LOG_LEVEL=DEBUG` an `LLM call` line before the
+counts, web searches, cost and latency. At `LOG_LEVEL=DEBUG` an `LLM call` line before the
 call names its purpose, provider, model and tier, so a call that hangs still
 leaves a trace. `llm_usage` stores counts only. `LLM_LOG_CONTENT=true`
 also logs the prompt and the answer (the error class of a failed call) for

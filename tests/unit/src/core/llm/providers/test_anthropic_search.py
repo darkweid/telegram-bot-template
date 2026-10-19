@@ -1,12 +1,20 @@
 from decimal import Decimal
+import logging
 from typing import Any
 
 from pydantic import BaseModel
 import pytest
 
 from src.core.llm.enums import ModelTier
+from src.core.llm.errors import LLMOutputError, LLMRefused, LLMUnavailable
 from src.core.llm.providers.anthropic import AnthropicLLMClient
-from src.core.llm.types import LLMMessage, LLMRequest, WebSearch, WebSource
+from src.core.llm.types import (
+    LLMMessage,
+    LLMRequest,
+    TextBlock,
+    WebSearch,
+    WebSource,
+)
 from src.core.llm.usage.pricing import PricingTable
 from tests.helpers.llm_bodies import (
     anthropic_cited_text,
@@ -124,6 +132,28 @@ async def test_server_blocks_go_back_unchanged(server: ScriptedLLMServer) -> Non
     assert sent[:2] == first["content"][:2]
 
 
+async def test_a_server_tool_it_never_asked_for_is_dropped(
+    server: ScriptedLLMServer,
+) -> None:
+    server.reply(
+        anthropic_message(
+            {
+                "type": "web_fetch_tool_result",
+                "tool_use_id": "srvtoolu_2",
+                "content": {
+                    "type": "web_fetch_tool_error",
+                    "error_code": "unavailable",
+                },
+            },
+            anthropic_text("ok"),
+        )
+    )
+
+    response = await make_client(server).complete(request())
+
+    assert response.content == [TextBlock("ok")]
+
+
 async def test_a_search_error_is_an_answer_without_sources(
     server: ScriptedLLMServer,
 ) -> None:
@@ -143,25 +173,103 @@ async def test_a_search_error_is_an_answer_without_sources(
     assert len(response.content) == 3
 
 
-async def test_pause_turn_is_continued_at_most_twice(
+async def test_a_paused_search_is_resent_with_the_searches_left(
     server: ScriptedLLMServer,
 ) -> None:
-    """A long search turn pauses; it is resent so the caller gets a finished
-    answer, but a turn that never finishes must not loop and bill forever."""
-    for _ in range(3):
-        server.reply(searched(stop_reason="pause_turn"))
+    """The API checks the paused blocks it gets back, and `max_uses` holds per
+    HTTP request: lowered on each resend, it caps the whole call."""
+    first = searched(stop_reason="pause_turn")
+    server.reply(first)
+    server.reply(searched(stop_reason="pause_turn", web_search_requests=1))
+    server.reply(anthropic_message(anthropic_text("done")))
 
     response = await make_client(server).complete(request())
 
     bodies = server.bodies()
-    assert len(bodies) == 3
-    assert bodies[1]["messages"][-1]["role"] == "assistant"
+    assert [body["tools"][-1]["max_uses"] for body in bodies] == [3, 2, 1]
+    assert bodies[1]["messages"][-1] == {
+        "role": "assistant",
+        "content": first["content"],
+    }
     assert len(bodies[2]["messages"][-1]["content"]) == 4
-    assert response.stop == "end"
+    assert response.text == "done"
     assert response.usage.input_tokens == 3000
-    assert response.usage.web_searches == 3
-    assert len(response.content) == 6
-    assert response.sources == (WebSource(*OAT), WebSource(*SOY))
+    assert response.usage.web_searches == 2
+
+
+async def test_a_turn_still_paused_after_two_resends_fails(
+    server: ScriptedLLMServer,
+) -> None:
+    """A turn that never finishes must not loop and bill forever, and its
+    unanswered search would fail the next request of a conversation."""
+    for _ in range(3):
+        server.reply(searched(stop_reason="pause_turn"))
+
+    with pytest.raises(LLMOutputError) as caught:
+        await make_client(server).complete(request(web_search=WebSearch(max_uses=9)))
+
+    assert len(server.requests) == 3
+    assert caught.value.usage is not None
+    assert caught.value.usage.input_tokens == 3000
+    assert caught.value.usage.web_searches == 3
+
+
+async def test_a_paused_turn_with_no_searches_left_fails_at_once(
+    server: ScriptedLLMServer,
+) -> None:
+    server.reply(searched(stop_reason="pause_turn"))
+
+    with pytest.raises(LLMOutputError):
+        await make_client(server).complete(request(web_search=WebSearch(max_uses=1)))
+
+    assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "content",
+    [(), (anthropic_text("Partly answered."),)],
+    ids=["empty", "ends-in-text"],
+)
+async def test_a_pause_not_ending_in_a_search_is_the_answer(
+    server: ScriptedLLMServer, content: tuple[dict[str, Any], ...]
+) -> None:
+    """Nothing waits on the server, and resending text as the last assistant
+    turn is a prefill the current models refuse with a 400."""
+    server.reply(anthropic_message(*content, stop_reason="pause_turn"))
+
+    response = await make_client(server).complete(request())
+
+    assert len(server.requests) == 1
+    assert response.stop == "end"
+    assert len(response.content) == len(content)
+
+
+async def test_an_outage_on_a_resend_keeps_what_was_billed(
+    server: ScriptedLLMServer,
+) -> None:
+    server.reply(searched(stop_reason="pause_turn"))
+    server.reply({"type": "error", "error": {"type": "api_error"}}, status=500)
+
+    with pytest.raises(LLMUnavailable) as caught:
+        await make_client(server).complete(request())
+
+    assert caught.value.usage is not None
+    assert caught.value.usage.input_tokens == 1000
+    assert caught.value.usage.web_searches == 1
+
+
+async def test_a_refused_resend_adds_its_own_usage(
+    server: ScriptedLLMServer,
+) -> None:
+    server.reply(searched(stop_reason="pause_turn"))
+    server.reply(anthropic_message(stop_reason="refusal"))
+
+    with pytest.raises(LLMRefused) as caught:
+        await make_client(server).complete(request())
+
+    assert caught.value.usage is not None
+    assert caught.value.usage.input_tokens == 2000
+    assert caught.value.usage.web_searches == 1
 
 
 async def test_a_continued_turn_ends_with_the_last_answer(
@@ -222,6 +330,17 @@ async def test_structured_refuses_web_search(server: ScriptedLLMServer) -> None:
     assert server.requests == []
 
 
+SECRETS = ("oat milk", "example", "Barista", "Soy")
+
+
+def _clean(records: list[logging.LogRecord]) -> bool:
+    text = " ".join(
+        f"{record.getMessage()} {record.args!r} {record.exc_info!r}"
+        for record in records
+    )
+    return not any(secret in text for secret in SECRETS)
+
+
 async def test_nothing_of_the_search_reaches_the_log(
     server: ScriptedLLMServer,
 ) -> None:
@@ -231,7 +350,21 @@ async def test_nothing_of_the_search_reaches_the_log(
         await make_client(server).complete(request())
 
     [record] = records
-    line = record.getMessage()
-    assert "web_searches=1" in line
-    for secret in ("oat milk", "example", "Barista", "Soy"):
-        assert secret not in line
+    assert "web_searches=1" in record.getMessage()
+    assert _clean(records)
+
+
+async def test_a_failed_search_call_logs_nothing_of_the_search(
+    server: ScriptedLLMServer,
+) -> None:
+    server.reply(searched(stop_reason="pause_turn"))
+
+    with captured_logs("src.core.llm.reporting") as records:
+        with pytest.raises(LLMOutputError) as caught:
+            await make_client(server).complete(
+                request(web_search=WebSearch(max_uses=1))
+            )
+
+    assert records
+    assert _clean(records)
+    assert not any(secret in str(caught.value) for secret in SECRETS)

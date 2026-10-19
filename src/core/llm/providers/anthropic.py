@@ -9,10 +9,10 @@ from typing import Final, Literal, cast
 
 import anthropic
 from anthropic import (
-    NOT_GIVEN,
     AsyncAnthropic,
     NotGiven,
     Omit,
+    not_given,
     omit,
     transform_schema,
 )
@@ -72,6 +72,7 @@ from src.core.llm.types import (
     ToolResultBlock,
     ToolUseBlock,
     WebSource,
+    unique_sources,
 )
 from src.core.llm.usage.pricing import COST_QUANTUM, PricingTable
 
@@ -84,7 +85,7 @@ WEB_SEARCH_TOOL: Final = "web_search_20260209"
 # reports the count, not its cost.
 WEB_SEARCH_USD: Final = Decimal("0.01")
 # A search turn the API pauses is resent this many times at most; one that
-# still pauses ends as it is rather than billing on.
+# still pauses is an LLMOutputError rather than billing on.
 PAUSE_TURNS_MAX: Final = 2
 
 # Must list what IMAGE_MEDIA_TYPES does (test_the_image_types_match_...).
@@ -98,8 +99,9 @@ _STOPS: Mapping[str, LLMStop] = {
 
 
 def _stop(reason: str | None) -> LLMStop:
-    # end_turn, stop_sequence, and a pause_turn left after PAUSE_TURNS_MAX
-    # continuations: the turn is over either way.
+    # end_turn, stop_sequence, and a pause_turn whose answer does not end in
+    # a search (empty, or text): nothing waits on the server, so the turn is
+    # over. One that does end in a search is continued in `_send`.
     return _STOPS.get(reason or "", "end")
 
 
@@ -109,7 +111,8 @@ class AnthropicLLMClient:
     Retries (408, 409, 429, 5xx, connection errors) and the per-attempt
     timeout are the SDK's own, set from LLM_MAX_RETRIES and
     LLM_TIMEOUT_SECONDS. The cost is computed from the response's usage with
-    the price table: the API does not return one.
+    the price table: the API does not return one. `LLMRequest.timeout_seconds`
+    bounds each attempt, not the call: retries and continuations each get it.
 
     The model is the request's own or the configured one of its tier, and the
     call is priced by that id. The effort is likewise the request's own or the
@@ -133,8 +136,12 @@ class AnthropicLLMClient:
     (the API checks their encrypted content when they are sent back), the
     pages of successful results and of the answer's citations as `sources`,
     and their count prices at WEB_SEARCH_USD each. A turn the API pauses
-    mid-search is resent up to PAUSE_TURNS_MAX times and returned as one
-    answer with the usage of every part. `structured` refuses a search.
+    mid-search is resent up to PAUSE_TURNS_MAX times, with `max_uses` lowered
+    by the searches already run, and returned as one answer with the usage of
+    every part; one still paused after that is an LLMOutputError, since its
+    unanswered search would fail the next request of a conversation. Search
+    must be enabled for the organization in the Console: otherwise every
+    such request is a 400. `structured` refuses a search.
     """
 
     def __init__(
@@ -206,13 +213,25 @@ class AnthropicLLMClient:
         response = await self._send_once(
             request, model=model, output_format=output_format
         )
-        for _ in range(PAUSE_TURNS_MAX):
-            if response.stop_reason != "pause_turn" or not response.content:
-                break
+        continuations = 0
+        while _paused_in_search(response):
+            search = request.web_search
+            # max_uses holds per HTTP request; lowered here, it holds for the
+            # whole call.
+            left = (
+                0 if search is None else search.max_uses - response.usage.web_searches
+            )
+            if search is None or left < 1 or continuations == PAUSE_TURNS_MAX:
+                raise LLMOutputError(
+                    "search turn still paused", provider=_PROVIDER, usage=response.usage
+                )
+            continuations += 1
             # The paused answer goes back as the last assistant turn, and the
             # API carries on from it.
             continued = dataclasses.replace(
-                request, messages=[*request.messages, response.assistant_turn]
+                request,
+                messages=[*request.messages, response.assistant_turn],
+                web_search=dataclasses.replace(search, max_uses=left),
             )
             try:
                 part = await self._send_once(
@@ -231,7 +250,7 @@ class AnthropicLLMClient:
                 content=[*response.content, *part.content],
                 usage=combine_usage(response.usage, part.usage),
                 latency_ms=response.latency_ms + part.latency_ms,
-                sources=_unique_sources([*response.sources, *part.sources]),
+                sources=unique_sources([*response.sources, *part.sources]),
             )
         return response
 
@@ -258,9 +277,10 @@ class AnthropicLLMClient:
             if request.cache_system
             else omit
         )
-        # NOT_GIVEN, not omit: omit would drop the client's own timeout.
+        # not_given keeps the client's own timeout; omit is no value for the
+        # transport and would break the request.
         timeout: float | NotGiven = (
-            NOT_GIVEN if request.timeout_seconds is None else request.timeout_seconds
+            not_given if request.timeout_seconds is None else request.timeout_seconds
         )
         started = time.perf_counter()
         try:
@@ -382,7 +402,7 @@ class AnthropicLLMClient:
                 for block in (_answer_block(item) for item in message.content)
                 if block is not None
             ]
-            sources = _unique_sources(_found_pages(message.content))
+            sources = unique_sources(_found_pages(message.content))
         except (AttributeError, TypeError):
             # A tool call whose input is not an object, or a block the SDK
             # built without a field it needs: nothing in the answer can be
@@ -537,6 +557,16 @@ def _answer_block(block: AnthropicContentBlock) -> AnswerBlock | None:
             return None
 
 
+def _paused_in_search(response: LLMResponse) -> bool:
+    """The API paused the turn and the answer ends in a search block, whose
+    result the server still owes."""
+    return (
+        response.stop_reason == "pause_turn"
+        and bool(response.content)
+        and isinstance(response.content[-1], ProviderBlock)
+    )
+
+
 def _found_pages(blocks: Iterable[AnthropicContentBlock]) -> list[WebSource]:
     """The pages of successful search results, then those the text cites."""
     results: list[WebSource] = []
@@ -554,13 +584,6 @@ def _found_pages(blocks: Iterable[AnthropicContentBlock]) -> list[WebSource]:
                     if citation.type == "web_search_result_location"
                 )
     return [*results, *cited]
-
-
-def _unique_sources(sources: Iterable[WebSource]) -> tuple[WebSource, ...]:
-    first: dict[str, WebSource] = {}
-    for source in sources:
-        first.setdefault(source.url, source)
-    return tuple(first.values())
 
 
 def _tools(request: LLMRequest) -> list[ToolUnionParam] | Omit:

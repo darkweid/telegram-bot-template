@@ -3,6 +3,7 @@ from typing import Any
 from pydantic import BaseModel
 import pytest
 
+from src.core.llm.agent import ToolResult, run_agent
 from src.core.llm.enums import LLMProviderName, ModelTier
 from src.core.llm.providers.openrouter import OpenRouterLLMClient
 from src.core.llm.types import (
@@ -18,6 +19,7 @@ from tests.helpers.llm_bodies import (
     anthropic_search_result,
     anthropic_server_tool_use,
     openrouter_completion,
+    openrouter_tool_call,
 )
 from tests.helpers.llm_server import ScriptedLLMServer
 
@@ -25,6 +27,7 @@ MODELS = {ModelTier.MEDIUM: "anthropic/claude-sonnet-5.5"}
 ASK = LLMMessage(role="user", content="oat milk barista")
 OAT = ("https://www.example.com/oat-barista", "Oat Barista 1.5%")
 SOY = ("https://shop.example.org/soy", "Soy drink")
+PLUGIN = {"id": "web", "engine": "exa", "max_results": 5}
 
 
 def request(**overrides: Any) -> LLMRequest:
@@ -57,12 +60,13 @@ def make_client(server: ScriptedLLMServer) -> OpenRouterLLMClient:
 async def test_the_web_plugin_goes_out_with_the_request(
     server: ScriptedLLMServer,
 ) -> None:
-    """The plugin searches once per request and takes no cap on searches."""
+    """The engine is named: left out, OpenRouter runs a vendor's native search,
+    which searches as often as the model likes and ignores the result cap."""
     server.reply(openrouter_completion())
 
     await make_client(server).complete(request())
 
-    assert server.bodies()[0]["plugins"] == [{"id": "web", "max_results": 5}]
+    assert server.bodies()[0]["plugins"] == [PLUGIN]
 
 
 async def test_allowed_domains_become_included_domains(
@@ -107,6 +111,17 @@ async def test_a_reported_search_count_wins(server: ScriptedLLMServer) -> None:
     assert response.usage.web_searches == 2
 
 
+async def test_an_unreadable_search_count_is_the_plugins_one(
+    server: ScriptedLLMServer,
+) -> None:
+    usage = {**OPENROUTER_USAGE, "server_tool_use": {"web_search_requests": None}}
+    server.reply(openrouter_completion(usage=usage))
+
+    response = await make_client(server).complete(request())
+
+    assert response.usage.web_searches == 1
+
+
 async def test_a_plain_request_counts_no_search(server: ScriptedLLMServer) -> None:
     server.reply(openrouter_completion())
 
@@ -137,7 +152,7 @@ async def test_anthropic_search_blocks_are_dropped(
     body = server.bodies()[0]
     assert "encrypted_content" not in str(body["messages"])
     assert "server_tool_use" not in str(body["messages"])
-    assert body["plugins"] == [{"id": "web", "max_results": 5}]
+    assert body["plugins"] == [PLUGIN]
 
 
 async def test_structured_refuses_web_search(server: ScriptedLLMServer) -> None:
@@ -156,3 +171,59 @@ async def test_a_request_timeout_reaches_the_call(server: ScriptedLLMServer) -> 
     await make_client(server).complete(request(timeout_seconds=0.5))
 
     assert server.requests[0].extensions["timeout"]["read"] == 0.5
+
+
+async def test_a_malformed_citation_is_skipped(server: ScriptedLLMServer) -> None:
+    """The SDK does not validate annotations; one bad citation must not cost
+    the billed answer around it."""
+    body = openrouter_completion("4 g fat", annotations=[OAT])
+    body["choices"][0]["message"]["annotations"] = [
+        {"type": "url_citation", "url_citation": None},
+        {"type": "url_citation", "url_citation": {"title": "no url"}},
+        {"type": "url_citation", "url_citation": {"url": SOY[0], "title": None}},
+        {"type": "file", "file": {"name": "label.pdf"}},
+        *body["choices"][0]["message"]["annotations"],
+    ]
+    server.reply(body)
+
+    response = await make_client(server).complete(request())
+
+    assert response.sources == (WebSource(SOY[0], ""), WebSource(*OAT))
+    assert response.text == "4 g fat"
+
+
+class LookupArgs(BaseModel):
+    query: str
+
+
+class Lookup:
+    name = "lookup"
+    description = "Finds a product in the base."
+    args = LookupArgs
+
+    async def run(self, args: LookupArgs) -> ToolResult:
+        return ToolResult(content=f"no {args.query}")
+
+
+async def test_the_plugin_searches_on_every_agent_step(
+    server: ScriptedLLMServer,
+) -> None:
+    """The plugin knows no turn of its own: a fallback agent loop pays for a
+    search on each step, which `web_searches` must show."""
+    server.reply(
+        openrouter_completion(
+            None,
+            tool_calls=[openrouter_tool_call("lookup", {"query": "oat"})],
+            finish_reason="tool_calls",
+            annotations=[OAT],
+        )
+    )
+    server.reply(openrouter_completion("4 g fat", annotations=[OAT, SOY]))
+
+    run = await run_agent(
+        make_client(server), request(), [Lookup()], max_steps=3, deadline_seconds=5.0
+    )
+
+    assert [body["plugins"] for body in server.bodies()] == [[PLUGIN], [PLUGIN]]
+    assert run.usage.web_searches == 2
+    assert run.sources == (WebSource(*OAT), WebSource(*SOY))

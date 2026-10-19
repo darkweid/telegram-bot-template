@@ -10,7 +10,7 @@ from typing import Final, cast
 
 import httpx2
 import openai
-from openai import NOT_GIVEN, AsyncOpenAI, Omit, omit, pydantic_function_tool
+from openai import AsyncOpenAI, Omit, not_given, omit, pydantic_function_tool
 from openai.lib import type_to_response_format_param
 from openai.types.chat import (
     ChatCompletion,
@@ -60,6 +60,7 @@ from src.core.llm.types import (
     ToolUseBlock,
     WebSearch,
     WebSource,
+    unique_sources,
 )
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -67,6 +68,10 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 _PROVIDER = LLMProviderName.OPENROUTER
 # The web plugin's results per search; it searches once per request.
 WEB_RESULTS: Final = 5
+# Named so the plugin never falls to a vendor's native search, which lets the
+# model search any number of times, ignores max_results and, on some vendors,
+# include_domains.
+WEB_ENGINE: Final = "exa"
 
 # The SDK builds a completion without validating it, so a JSON body that is
 # no completion (a choice without a message, a null usage count) fails with
@@ -78,7 +83,8 @@ class OpenRouterLLMClient:
     """LLMClient over OpenRouter's OpenAI-compatible chat completions API.
 
     Retries (429, 5xx, connection errors) and the per-attempt timeout are the
-    SDK's own, set from LLM_MAX_RETRIES and LLM_TIMEOUT_SECONDS. `cache_system`
+    SDK's own, set from LLM_MAX_RETRIES and LLM_TIMEOUT_SECONDS;
+    `LLMRequest.timeout_seconds` bounds each attempt. `cache_system`
     marks the system prompt for `anthropic/*` models only: the other vendors
     cache repeated prompt prefixes on their own. `parallel_tool_calls` is never
     sent: OpenRouter does not know it for Anthropic models, so an answer may
@@ -86,11 +92,12 @@ class OpenRouterLLMClient:
     `usage.cost`, so no price table is needed here; it includes the price of
     a web search.
 
-    `LLMRequest.web_search` turns on OpenRouter's `web` plugin, which searches
-    once per request: `max_uses` does not map onto it, `allowed_domains`
-    becomes `include_domains`. The answer's URL citations come back as
-    `sources`. Anthropic's server blocks in the history are dropped like any
-    other provider's blocks. `structured` refuses a search.
+    `LLMRequest.web_search` turns on OpenRouter's `web` plugin on the
+    WEB_ENGINE engine, which searches once per request, so once per step of an
+    agent loop: `max_uses` does not map onto it, `allowed_domains` becomes
+    `include_domains`. The answer's URL citations come back as `sources`; a
+    malformed one is skipped. Anthropic's server blocks in the history are
+    dropped like any other provider's blocks. `structured` refuses a search.
 
     The model is the request's own or the configured one of its tier, and the
     effort the request's own or the one `efforts` holds for its tier; a tier
@@ -177,9 +184,10 @@ class OpenRouterLLMClient:
                     structured=structured,
                     web_search=request.web_search,
                 ),
-                # NOT_GIVEN, not omit: omit would drop the client's own timeout.
+                # not_given keeps the client's own timeout; omit is no value
+                # for the transport and would break the request.
                 timeout=(
-                    NOT_GIVEN
+                    not_given
                     if request.timeout_seconds is None
                     else request.timeout_seconds
                 ),
@@ -433,7 +441,11 @@ def _extra_body(
 ) -> dict[str, object] | None:
     body: dict[str, object] = {}
     if web_search is not None:
-        plugin: dict[str, object] = {"id": "web", "max_results": WEB_RESULTS}
+        plugin: dict[str, object] = {
+            "id": "web",
+            "engine": WEB_ENGINE,
+            "max_results": WEB_RESULTS,
+        }
         if web_search.allowed_domains:
             plugin["include_domains"] = list(web_search.allowed_domains)
         body["plugins"] = [plugin]
@@ -527,14 +539,20 @@ def _web_searches(completion: ChatCompletion) -> int:
 
 
 def _sources(choice: Choice) -> tuple[WebSource, ...]:
-    first: dict[str, WebSource] = {}
+    # Read field by field: the SDK does not validate annotations, and a bad
+    # citation must not cost the billed answer around it.
+    found: list[WebSource] = []
     for annotation in choice.message.annotations or []:
-        if annotation.type == "url_citation":
-            citation = annotation.url_citation
-            first.setdefault(
-                citation.url, WebSource(url=citation.url, title=citation.title)
+        if getattr(annotation, "type", None) != "url_citation":
+            continue
+        citation = getattr(annotation, "url_citation", None)
+        url = getattr(citation, "url", None)
+        title = getattr(citation, "title", None)
+        if isinstance(url, str) and url:
+            found.append(
+                WebSource(url=url, title=title if isinstance(title, str) else "")
             )
-    return tuple(first.values())
+    return unique_sources(found)
 
 
 def _cut_name(

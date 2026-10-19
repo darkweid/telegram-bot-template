@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 import re
@@ -25,6 +25,10 @@ type LLMStop = Literal["end", "tool_use", "max_tokens"]
 # Each search is billed apart from the tokens; the bound keeps one call's
 # spend within reason whatever a caller asks for.
 WEB_SEARCH_MAX_USES: Final = 10
+# A host name with no scheme, path or spaces: both providers take a bare
+# domain, and a URL in its place is the caller's bug, refused before it is
+# sent rather than read as an outage.
+_DOMAIN = re.compile(r"[\w-]+(\.[\w-]+)+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,8 +137,9 @@ class LLMTool:
 @dataclass(frozen=True, slots=True)
 class WebSearch:
     """Searches the provider runs on its side during one call. `max_uses` is
-    a cap, not a count: the model may search fewer times. `allowed_domains`
-    empty means any site; OpenRouter's plugin takes neither field."""
+    a cap, not a count: the model may search fewer times; OpenRouter's plugin
+    ignores it and searches once per request. `allowed_domains` are bare
+    host names such as `example.com`; empty means any site."""
 
     max_uses: int
     allowed_domains: tuple[str, ...] = ()
@@ -142,8 +147,9 @@ class WebSearch:
     def __post_init__(self) -> None:
         if not 1 <= self.max_uses <= WEB_SEARCH_MAX_USES:
             raise ValueError(f"max_uses must be within 1..{WEB_SEARCH_MAX_USES}")
-        if any(not domain for domain in self.allowed_domains):
-            raise ValueError("an allowed domain cannot be empty")
+        for domain in self.allowed_domains:
+            if not _DOMAIN.fullmatch(domain):
+                raise ValueError(f"allowed domain {domain!r} is not a host name")
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +159,14 @@ class WebSource:
 
     url: str
     title: str
+
+
+def unique_sources(sources: Iterable[WebSource]) -> tuple[WebSource, ...]:
+    """The first source of each URL, in the order given."""
+    first: dict[str, WebSource] = {}
+    for source in sources:
+        first.setdefault(source.url, source)
+    return tuple(first.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +186,8 @@ class LLMRequest:
     tool calls at once. `web_search` asks the provider to search the web; the
     pages come back in `LLMResponse.sources`, and `structured()` refuses it.
     `timeout_seconds` replaces LLM_TIMEOUT_SECONDS for every attempt of this
-    call, the fallback's included.
+    call, the fallback's included; it bounds one HTTP attempt, not the call,
+    which retries, continued search turns and the fallback can each extend.
     """
 
     purpose: str

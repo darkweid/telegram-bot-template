@@ -20,6 +20,8 @@ from src.core.llm.types import (
     ToolResultBlock,
     ToolUseBlock,
     WebSearch,
+    WebSource,
+    unique_sources,
 )
 
 HELLO = (LLMMessage(role="user", content="hello"),)
@@ -205,11 +207,29 @@ def test_web_search_takes_the_bounds(max_uses: int) -> None:
     assert WebSearch(max_uses=max_uses).max_uses == max_uses
 
 
-def test_an_empty_allowed_domain_is_refused() -> None:
-    """The API answers an empty domain with a 400, which would read as an
-    outage and switch to the fallback."""
+@pytest.mark.parametrize(
+    "domain",
+    ["", "https://example.com", "example.com/path", "exa mple.com", "localhost"],
+)
+def test_an_allowed_domain_must_be_a_host_name(domain: str) -> None:
+    """The providers take bare domains; anything else is the caller's bug, and
+    a 400 for it would read as an outage and switch to the fallback."""
     with pytest.raises(ValueError, match="domain"):
-        WebSearch(max_uses=1, allowed_domains=("",))
+        WebSearch(max_uses=1, allowed_domains=(domain,))
+
+
+@pytest.mark.parametrize("domain", ["example.com", "shop.example.co.uk", "пример.рф"])
+def test_a_host_name_is_an_allowed_domain(domain: str) -> None:
+    assert WebSearch(max_uses=1, allowed_domains=(domain,)).allowed_domains == (domain,)
+
+
+def test_unique_sources_keep_the_first_of_each_url() -> None:
+    first, other = WebSource("https://a.example", "A"), WebSource(
+        "https://b.example", ""
+    )
+    again = WebSource("https://a.example", "A again")
+
+    assert unique_sources([first, other, again]) == (first, other)
 
 
 @pytest.mark.parametrize("timeout", [0, -1.0])

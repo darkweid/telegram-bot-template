@@ -85,9 +85,9 @@ class LLMRefused(LLMError):
 
 
 class LLMOutputError(LLMError):
-    """A structured answer failed validation even after the repair attempt, or
-    was cut at max_tokens. The provider billed the answers all the same, so
-    `usage` is what they cost."""
+    """A structured answer failed validation even after the repair attempt,
+    was cut at max_tokens, or a web search turn stayed paused. The provider
+    billed the answers all the same, so `usage` is what they cost."""
 
     message_key = N_(
         "The language model gave an answer the bot could not read. Please try again."

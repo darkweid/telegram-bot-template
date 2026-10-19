@@ -31,6 +31,7 @@ from src.core.llm.types import (
     ToolResultBlock,
     ToolUseBlock,
     WebSource,
+    unique_sources,
 )
 
 logger = get_logger(__name__)
@@ -151,7 +152,7 @@ class _Run:
         self._wrote = False
         self._usage = LLMUsage(input_tokens=0, output_tokens=0, cost_usd=Decimal(0))
         self._steps = 0
-        self._sources: dict[str, WebSource] = {}
+        self._sources: tuple[WebSource, ...] = ()
         self._tool_calls: Counter[str] = Counter()
 
     def result(self, stop: AgentStop, final_text: str) -> AgentRun:
@@ -163,7 +164,7 @@ class _Run:
             usage=self._usage,
             stop=stop,
             steps=self._steps,
-            sources=tuple(self._sources.values()),
+            sources=self._sources,
         )
 
     def log(self, stop: str) -> None:
@@ -253,8 +254,7 @@ class _Run:
                 self._usage = combine_usage(self._usage, error.usage)
             raise
         self._usage = combine_usage(self._usage, response.usage)
-        for source in response.sources:
-            self._sources.setdefault(source.url, source)
+        self._sources = unique_sources([*self._sources, *response.sources])
         return response
 
     async def _run_batch(

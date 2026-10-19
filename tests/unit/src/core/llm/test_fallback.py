@@ -28,6 +28,7 @@ from src.core.llm.types import (
     ProviderBlock,
     ToolResultBlock,
     ToolUseBlock,
+    WebSearch,
 )
 from src.core.llm.usage.pricing import PricingTable
 from src.core.llm.usage.recording import LLMUsageRecorder, RecordingLLMClient
@@ -127,6 +128,21 @@ async def test_the_fallback_answers_with_its_own_model() -> None:
     [sent] = fallback.calls
     assert sent.model is None
     assert (sent.purpose, sent.messages) == (REQUEST.purpose, REQUEST.messages)
+
+
+async def test_the_fallback_searches_within_the_same_time_limit() -> None:
+    """A caller bounds a search to what is left of its own deadline; a
+    fallback that dropped either field would answer without the search or
+    past the deadline."""
+    client, primary, fallback = _client()
+    primary.queue(LLMUnavailable("down", provider=LLMProviderName.ANTHROPIC))
+    fallback.queue(_fallback_answer())
+    search = WebSearch(max_uses=2, allowed_domains=("example.com",))
+
+    await client.complete(replace(REQUEST, web_search=search, timeout_seconds=4.0))
+
+    [sent] = fallback.calls
+    assert (sent.web_search, sent.timeout_seconds) == (search, 4.0)
 
 
 async def test_the_fallback_keeps_the_tier_and_the_requests_effort() -> None:
