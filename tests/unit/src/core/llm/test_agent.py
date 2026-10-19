@@ -20,6 +20,7 @@ from src.core.llm.types import (
     ProviderBlock,
     TextBlock,
     ToolResultBlock,
+    WebSource,
 )
 from tests.fakes.llm import FakeLLMClient, llm_response, tool_call
 from tests.helpers.logs import captured_logs
@@ -614,3 +615,35 @@ async def test_no_step_timing_below_debug(monkeypatch: pytest.MonkeyPatch) -> No
         await run_agent(llm, BASE, [Lookup()], max_steps=5, deadline_seconds=5)
     assert calls == []
     assert all(record.levelno >= logging.INFO for record in records)
+
+
+PAGE_A = WebSource("https://a.example/oat", "Oat")
+PAGE_B = WebSource("https://b.example/soy", "Soy")
+PAGE_C = WebSource("https://c.example/rice", "Rice")
+
+
+async def test_sources_gather_over_steps() -> None:
+    """A caller checks a page the model names against every search of the
+    run, not only the last step's."""
+    llm = FakeLLMClient()
+    llm.queue_tool_calls(
+        tool_call("lookup", {"query": "oat"}), sources=(PAGE_A, PAGE_B)
+    )
+    llm.queue(llm_response("Done.", sources=(PAGE_B, PAGE_C)))
+
+    run = await run_agent(llm, BASE, [Lookup()], max_steps=5, deadline_seconds=5)
+
+    assert run.sources == (PAGE_A, PAGE_B, PAGE_C)
+
+
+async def test_an_error_keeps_the_sources_so_far() -> None:
+    llm = FakeLLMClient()
+    llm.queue_tool_calls(tool_call("lookup", {"query": "oat"}), sources=(PAGE_A,))
+    llm.queue(LLMUnavailable())
+
+    with pytest.raises(LLMUnavailable) as caught:
+        await run_agent(llm, BASE, [Lookup()], max_steps=5, deadline_seconds=5)
+
+    partial = caught.value.agent_run
+    assert partial is not None
+    assert partial.sources == (PAGE_A,)

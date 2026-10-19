@@ -22,6 +22,7 @@ from src.core.llm.types import (
     StructuredResponse,
     TextBlock,
     ToolUseBlock,
+    WebSource,
 )
 
 
@@ -37,6 +38,7 @@ def llm_response(
     cost_usd: Decimal | None = Decimal("0.00010000"),
     stop_reason: str | None = "end_turn",
     latency_ms: int = 100,
+    sources: Sequence[WebSource] = (),
 ) -> LLMResponse:
     """`content` replaces the one text block `text` makes."""
     return LLMResponse(
@@ -49,6 +51,7 @@ def llm_response(
         stop=stop,
         stop_reason=stop_reason,
         latency_ms=latency_ms,
+        sources=tuple(sources),
     )
 
 
@@ -104,12 +107,20 @@ class FakeLLMClient:
             )
         )
 
-    def queue_tool_calls(self, *calls: ToolUseBlock, text: str = "") -> None:
+    def queue_tool_calls(
+        self,
+        *calls: ToolUseBlock,
+        text: str = "",
+        sources: Sequence[WebSource] = (),
+    ) -> None:
         """An answer that asks for `calls`, after `text` when there is any."""
         lead: tuple[AnswerBlock, ...] = (TextBlock(text),) if text else ()
         self._queued.append(
             llm_response(
-                content=(*lead, *calls), stop="tool_use", stop_reason="tool_use"
+                content=(*lead, *calls),
+                stop="tool_use",
+                stop_reason="tool_use",
+                sources=sources,
             )
         )
 

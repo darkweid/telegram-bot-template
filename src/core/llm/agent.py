@@ -30,6 +30,7 @@ from src.core.llm.types import (
     LLMUsage,
     ToolResultBlock,
     ToolUseBlock,
+    WebSource,
 )
 
 logger = get_logger(__name__)
@@ -76,7 +77,8 @@ class AgentRun:
     """`messages` is the base request's history plus every turn the loop
     added, the final answer included, so a caller can continue from it.
     `wrote` is True when a tool wrote, or may have: a tool cut by the
-    deadline counts."""
+    deadline counts. `sources` gathers the pages of every step's web
+    searches, each URL once, in the order they came."""
 
     messages: tuple[LLMMessage, ...]
     final_text: str
@@ -85,6 +87,7 @@ class AgentRun:
     usage: LLMUsage
     stop: AgentStop
     steps: int
+    sources: tuple[WebSource, ...] = ()
 
 
 async def run_agent(
@@ -148,6 +151,7 @@ class _Run:
         self._wrote = False
         self._usage = LLMUsage(input_tokens=0, output_tokens=0, cost_usd=Decimal(0))
         self._steps = 0
+        self._sources: dict[str, WebSource] = {}
         self._tool_calls: Counter[str] = Counter()
 
     def result(self, stop: AgentStop, final_text: str) -> AgentRun:
@@ -159,6 +163,7 @@ class _Run:
             usage=self._usage,
             stop=stop,
             steps=self._steps,
+            sources=tuple(self._sources.values()),
         )
 
     def log(self, stop: str) -> None:
@@ -248,6 +253,8 @@ class _Run:
                 self._usage = combine_usage(self._usage, error.usage)
             raise
         self._usage = combine_usage(self._usage, response.usage)
+        for source in response.sources:
+            self._sources.setdefault(source.url, source)
         return response
 
     async def _run_batch(
