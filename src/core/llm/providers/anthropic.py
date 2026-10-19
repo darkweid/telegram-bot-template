@@ -102,9 +102,9 @@ class AnthropicLLMClient:
     strict tools of a request into one grammar and answers 400 once it is too
     large, so the caller validates each call (the agent loop does). They carry
     `disable_parallel_tool_use`; `tool_choice` "any" and "tool" are not
-    offered, for the same 400 as above. Thinking is not requested:
-    the current models think on their own, and their signed blocks come back
-    as `ProviderBlock`s.
+    offered: the current models reject them, as noted for `structured`.
+    Thinking is not requested: the current models think on their own, and
+    their signed blocks come back as `ProviderBlock`s.
     """
 
     def __init__(
