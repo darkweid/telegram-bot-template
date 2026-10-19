@@ -143,8 +143,24 @@ def openrouter_completion(
     refusal: str | None = None,
     model: str = "anthropic/claude-sonnet-5.5",
     usage: JsonObject | None = None,
+    annotations: Sequence[tuple[str, str]] = (),
 ) -> JsonObject:
+    """`annotations` are (url, title) pairs of a web search's citations."""
     message: JsonObject = {"role": "assistant", "content": content, "refusal": refusal}
+    if annotations:
+        message["annotations"] = [
+            {
+                "type": "url_citation",
+                "url_citation": {
+                    "url": url,
+                    "title": title,
+                    "content": "",
+                    "start_index": 0,
+                    "end_index": 0,
+                },
+            }
+            for url, title in annotations
+        ]
     if tool_calls is not None:
         message["tool_calls"] = tool_calls
     if reasoning_details is not None:
