@@ -38,6 +38,9 @@ you switch it on.
   broadcasts; developers get alerts and `/status`. Each role has its own
   command menu, removed at the next start once the id leaves the role;
   `/reset_menu` clears older ones. [Details](docs/bot-layer.md#roles)
+- A shared Close button any screen can carry: a press deletes its message, or
+  drops the keyboard of one too old to delete.
+  [Details](docs/bot-layer.md#close-button)
 - Per-user throttling with a stricter profile for handlers that call a paid
   model. [Details](docs/bot-layer.md#throttling)
 - Background tasks on taskiq: a `worker`, exactly one `scheduler`, and a
@@ -218,7 +221,7 @@ The step-by-step checklist is in
 | Guide | What it covers |
 |---|---|
 | [Architecture](docs/architecture.md) | Layers, dependency injection, the unit of work, events and the outbox, import contracts, the project layout, adding a module |
-| [The bot layer](docs/bot-layer.md) | Polling and webhook, startup and shutdown, the middleware chain, roles, throttling, errors and alerts, health probes |
+| [The bot layer](docs/bot-layer.md) | Polling and webhook, startup and shutdown, the middleware chain, the Close button, roles, throttling, errors and alerts, health probes |
 | [Background jobs](docs/background-jobs.md) | The worker and the scheduler, declaring a task, the outbox, schedules, failure alerts, S3 and email |
 | [Broadcasts](docs/broadcast.md) | Sending a broadcast, how a run survives a restart, pacing |
 | [The LLM layer](docs/llm.md) | Turning it on, calling a model, structured output, fallback, usage and cost, speech to text |

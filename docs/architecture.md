@@ -122,8 +122,8 @@ Top level:
 - `src/core/i18n` - `build_i18n`, `N_` and the locale middleware;
 - `src/core/telegram` - the error handler, the Bot API session middlewares,
   roles, developer alerts, the update middlewares, FSM storage,
-  `safe_edit_text`, background work (`BackgroundRunner`) and the processing
-  status (`ProcessingStatus`);
+  `safe_edit_text`, the Close button (`close_button`), background work
+  (`BackgroundRunner`) and the processing status (`ProcessingStatus`);
 - `src/core/utils` - `get_utc_now`, the application clock;
 - `src/core/locales.py` - the supported locales and the language a model
   answers in for each, free of aiogram;
