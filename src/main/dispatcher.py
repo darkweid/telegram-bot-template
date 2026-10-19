@@ -11,6 +11,7 @@ from dishka.integrations.aiogram import ContainerMiddleware, inject_router
 from src.admin.handlers import build_admin_router
 from src.broadcast.handlers import build_broadcast_router
 from src.core.i18n.middleware import UserLocaleMiddleware
+from src.core.telegram.close import build_close_router
 from src.core.telegram.errors import build_errors_router
 from src.core.telegram.middlewares.callback_answer import (
     SkipAwareCallbackAnswerMiddleware,
@@ -49,9 +50,12 @@ async def create_dispatcher(container: AsyncContainer) -> Dispatcher:
     stops it; on message and callback_query then the callback answer
     middleware and ThrottlingMiddleware.
 
-    Role routers come before the user router: an admin's command must reach the
-    admin handler even when a user handler would match it too. Domain routers
-    (note) follow the user router; the unmatched router is always last.
+    The close router comes right after the errors router: its button sits on
+    screens of every domain, and a domain's catch-all callback handler must
+    not take the press. Role routers come before the user router: an admin's
+    command must reach the admin handler even when a user handler would match
+    it too. Domain routers (note) follow the user router; the unmatched router
+    is always last.
     """
     dp = Dispatcher(
         storage=await container.get(BaseStorage),
@@ -90,6 +94,7 @@ async def create_dispatcher(container: AsyncContainer) -> Dispatcher:
     dp.callback_query.middleware(throttling)
     dp.include_routers(
         build_errors_router(),
+        build_close_router(),
         build_admin_router(),
         build_developer_router(),
         build_broadcast_router(),
