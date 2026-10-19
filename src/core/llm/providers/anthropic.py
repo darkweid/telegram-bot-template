@@ -58,6 +58,7 @@ from src.core.llm.reporting import billed_usage, report_llm_call
 from src.core.llm.structured import combine_usage, validated_with_repair
 from src.core.llm.types import (
     UNKNOWN_TOOL_NAME,
+    WEB_SEARCH_TOOL_NAME,
     AnswerBlock,
     ContentBlock,
     Effort,
@@ -592,7 +593,7 @@ def _tools(request: LLMRequest) -> list[ToolUnionParam] | Omit:
     if request.web_search is not None:
         search = WebSearchTool20260209Param(
             type=WEB_SEARCH_TOOL,
-            name="web_search",
+            name=WEB_SEARCH_TOOL_NAME,
             max_uses=request.web_search.max_uses,
             allowed_callers=["direct"],
         )

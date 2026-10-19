@@ -10,6 +10,7 @@ from src.core.llm.types import (
     PURPOSE_MAX_LENGTH,
     WEB_SEARCH_DOMAINS_MAX,
     WEB_SEARCH_MAX_USES,
+    WEB_SEARCH_TOOL_NAME,
     ImageBlock,
     LLMMessage,
     LLMRequest,
@@ -152,6 +153,22 @@ def test_two_tools_of_one_name_are_refused() -> None:
     tool = LLMTool(name="lookup", description="d", args=Lookup)
     with pytest.raises(ValueError, match="lookup"):
         LLMRequest(purpose="test", messages=HELLO, tools=(tool, tool))
+
+
+def test_a_tool_named_like_the_search_is_refused_with_a_search() -> None:
+    """Anthropic would get two tools of one name and the model could call
+    the wrong one; without a search the name is free."""
+    tool = LLMTool(name=WEB_SEARCH_TOOL_NAME, description="d", args=Lookup)
+
+    with pytest.raises(ValueError, match=WEB_SEARCH_TOOL_NAME):
+        LLMRequest(
+            purpose="test",
+            messages=HELLO,
+            tools=(tool,),
+            web_search=WebSearch(max_uses=1),
+        )
+
+    assert LLMRequest(purpose="test", messages=HELLO, tools=(tool,)).tools
 
 
 def test_a_request_defaults_to_the_medium_tier_without_tools() -> None:

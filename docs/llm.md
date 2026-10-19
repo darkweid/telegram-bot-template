@@ -84,7 +84,8 @@ request's history needs it. An `LLMRequest` carries:
 
 A malformed request (no purpose, no messages, a purpose too long, a timeout
 that is not positive, an allowed domain that is not an ASCII host name, more than
-`WEB_SEARCH_DOMAINS_MAX` (64) of them) raises
+`WEB_SEARCH_DOMAINS_MAX` (64) of them, a tool named `web_search` beside a
+search) raises
 `ValueError` when it is built: it is a bug in the caller, not an outage to
 retry or fail over.
 

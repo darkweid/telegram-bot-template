@@ -25,6 +25,9 @@ type LLMStop = Literal["end", "tool_use", "max_tokens"]
 # Each search is billed apart from the tokens; the bound keeps one call's
 # spend within reason whatever a caller asks for.
 WEB_SEARCH_MAX_USES: Final = 10
+# The name Anthropic's search tool goes out under; a caller's tool may not
+# take it while a search is on.
+WEB_SEARCH_TOOL_NAME: Final = "web_search"
 # Anthropic's domain-list rules, the stricter of the two providers': an ASCII
 # host name (an international one in its xn-- form) of letter-digit-hyphen
 # labels that neither start nor end with a hyphen, no IP address, at most 64
@@ -233,6 +236,8 @@ class LLMRequest:
         duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:
             raise ValueError(f"tools share a name: {', '.join(duplicates)}")
+        if self.web_search is not None and WEB_SEARCH_TOOL_NAME in names:
+            raise ValueError(f"the tool name {WEB_SEARCH_TOOL_NAME} is the search's")
 
 
 @dataclass(frozen=True, slots=True)
