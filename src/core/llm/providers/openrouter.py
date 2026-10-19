@@ -137,8 +137,6 @@ class OpenRouterLLMClient:
     async def structured[T: BaseModel](
         self, request: LLMRequest, output: type[T]
     ) -> StructuredResponse[T]:
-        if request.web_search is not None:
-            raise ValueError("web_search cannot be combined with structured output")
         model = request.model or self._models[request.tier]
         send = partial(
             self._send,

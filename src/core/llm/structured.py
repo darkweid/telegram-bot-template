@@ -24,12 +24,15 @@ REPAIR_INSTRUCTION = (
 
 
 def refuse_tools(request: LLMRequest) -> None:
-    """Raises ValueError for a structured request with tools, before anything
-    is sent."""
+    """Raises ValueError for a structured request with tools or a web search,
+    before anything is sent."""
     if request.tools:
         # Neither API combines a response schema with tools the same way; this
         # is the caller's mistake and is refused before anything is billed.
         raise ValueError("structured output takes no tools")
+    if request.web_search is not None:
+        # Search results and a JSON output format are not combined either.
+        raise ValueError("structured output takes no web_search")
 
 
 async def validated_with_repair[T: BaseModel](
