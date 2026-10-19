@@ -1,10 +1,10 @@
 # The bot layer
 
 What the bot process does with an update from the moment Telegram delivers it:
-the two modes, startup and shutdown, the middleware chain, roles, throttling,
-the error handler and developer alerts, and the health probes. Open it when
-adding a handler, a router or a middleware, or when an update is dropped,
-throttled or answered in a way you did not expect. How handlers reach use cases
+the two modes, startup and shutdown, the middleware chain, the Close button,
+roles, throttling, the error handler and developer alerts, and the health
+probes. Open it when adding a handler, a router or a middleware, or when an
+update is dropped, throttled or answered in a way you did not expect. How handlers reach use cases
 is in [the architecture](architecture.md#layers).
 
 ## Modes
@@ -83,9 +83,11 @@ Inner middlewares run only around a handler that matched:
 Routers are built by factories (`build_user_router()`, `build_note_router()`
 and so on), never at module level: aiogram attaches a router to one parent
 only, and every test builds a dispatcher of its own. They are included in this
-order: errors, admin, developer, broadcast, user, note, then `unmatched`. Role
-routers come first so that an admin command reaches the admin handler even when
-a user handler would match it too. The `unmatched` router is always last and
+order: errors, close, admin, developer, broadcast, user, note, then
+`unmatched`. The close router comes right after the errors router, so that no
+domain's callback handler takes a press on the Close button (see
+[the Close button](#close-button)). Role routers come next so that an admin
+command reaches the admin handler even when a user handler would match it too. The `unmatched` router is always last and
 takes every callback no other router did (a stale button, a group chat), so the
 callback answer middleware still answers it.
 
@@ -112,6 +114,29 @@ update saying the bot was blocked (`kicked`), and true again on the user's
 next update or a `my_chat_member` update saying it was unblocked (`member`).
 Broadcasts go to reachable users only. A ban is a separate state set by an
 admin and does not touch reachability.
+
+## Close button
+
+A message that answers once and has nothing to go back to (a card, a result,
+a report) can carry a shared Close button: `close_button()` from
+`src/core/telegram/close.py` returns an inline button labelled "✖ Close", and a
+screen adds it as its last row. A press deletes the message the button sits
+on. The handler lives in the router `build_close_router()`, so a domain adds
+the button and writes no handler of its own; the handler writes nothing and
+checks no role, since it acts only on the message that carries the button.
+
+Telegram decides what happens when the message cannot be deleted:
+
+- a message that is already gone (a double tap) counts as closed, silently;
+- a message Telegram refuses to delete (a bot's message in a private chat
+  older than 48 hours) loses its keyboard instead, and the press is answered
+  with "This message is too old to delete";
+- any other refusal reaches the error handler like any unexpected error.
+
+The callback data is `CloseCallback`, the prefix `x` with no fields, so the
+button costs one byte of the 64 Telegram allows. A press from an inline
+message has no chat message to delete and falls through to the `unmatched`
+router.
 
 ## Roles
 

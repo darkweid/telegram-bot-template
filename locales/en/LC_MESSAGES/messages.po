@@ -271,6 +271,9 @@ msgstr ""
 msgid "This language is not available."
 msgstr ""
 
+msgid "This message is too old to delete"
+msgstr ""
+
 msgid "This message is too old. Send /notes again."
 msgstr ""
 
@@ -356,4 +359,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "« Newer"
+msgstr ""
+
+msgid "✖ Close"
 msgstr ""

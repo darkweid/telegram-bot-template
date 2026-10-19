@@ -233,3 +233,13 @@ async def test_the_note_router_comes_before_the_unmatched_one(
     async with running_bot(settings, i18n) as running:
         names = [router.name for router in running.dp.sub_routers]
     assert names.index("note") < names.index("unmatched")
+
+
+async def test_the_close_router_comes_before_the_domain_routers(
+    settings: Config, i18n: I18n
+) -> None:
+    """A domain router with a catch-all callback handler ahead of it would take
+    every Close press and leave the message in place."""
+    async with running_bot(settings, i18n) as running:
+        names = [router.name for router in running.dp.sub_routers]
+    assert names.index("close") == names.index("errors") + 1
