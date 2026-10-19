@@ -8,6 +8,7 @@ from src.core.llm.enums import LLMProviderName, ModelTier
 from src.core.llm.types import (
     MAX_IMAGE_BYTES,
     PURPOSE_MAX_LENGTH,
+    WEB_SEARCH_MAX_USES,
     ImageBlock,
     LLMMessage,
     LLMRequest,
@@ -18,6 +19,7 @@ from src.core.llm.types import (
     TextBlock,
     ToolResultBlock,
     ToolUseBlock,
+    WebSearch,
 )
 
 HELLO = (LLMMessage(role="user", content="hello"),)
@@ -188,3 +190,37 @@ def test_the_assistant_turn_keeps_every_block_in_order() -> None:
 
 def test_an_empty_answer_still_makes_an_assistant_turn() -> None:
     assert _response().assistant_turn == LLMMessage(role="assistant", content="")
+
+
+@pytest.mark.parametrize("max_uses", [0, WEB_SEARCH_MAX_USES + 1])
+def test_web_search_max_uses_is_bounded(max_uses: int) -> None:
+    """Every search is billed: a caller's typo must not buy a hundred of them
+    on one call, and zero would send a tool the model can never use."""
+    with pytest.raises(ValueError, match="max_uses"):
+        WebSearch(max_uses=max_uses)
+
+
+@pytest.mark.parametrize("max_uses", [1, WEB_SEARCH_MAX_USES])
+def test_web_search_takes_the_bounds(max_uses: int) -> None:
+    assert WebSearch(max_uses=max_uses).max_uses == max_uses
+
+
+def test_an_empty_allowed_domain_is_refused() -> None:
+    """The API answers an empty domain with a 400, which would read as an
+    outage and switch to the fallback."""
+    with pytest.raises(ValueError, match="domain"):
+        WebSearch(max_uses=1, allowed_domains=("",))
+
+
+@pytest.mark.parametrize("timeout", [0, -1.0])
+def test_a_request_timeout_must_be_positive(timeout: float) -> None:
+    """A zero bound would fail every attempt at once and report an outage."""
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        LLMRequest(purpose="test", messages=HELLO, timeout_seconds=timeout)
+
+
+def test_web_searches_must_be_an_integer() -> None:
+    """A malformed body may hand over a null count; refused inside the
+    adapter's guard, not in the log line or the llm_usage insert."""
+    with pytest.raises(TypeError, match="integers"):
+        LLMUsage(input_tokens=1, output_tokens=1, web_searches=None)  # type: ignore[arg-type]

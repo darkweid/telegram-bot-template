@@ -116,4 +116,5 @@ def combine_usage(first: LLMUsage, second: LLMUsage) -> LLMUsage:
         cache_read_tokens=first.cache_read_tokens + second.cache_read_tokens,
         cache_write_tokens=first.cache_write_tokens + second.cache_write_tokens,
         cost_usd=cost,
+        web_searches=first.web_searches + second.web_searches,
     )
