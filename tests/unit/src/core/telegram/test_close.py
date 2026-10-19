@@ -180,3 +180,27 @@ async def test_close_without_a_message_is_not_handled(
         await running.feed(Update(update_id=999_102, callback_query=callback))
         assert running.session.sent(DeleteMessage) == []
         assert len(running.session.sent(AnswerCallbackQuery)) == 1
+
+
+async def test_an_unexpected_refusal_of_the_fallback_edit_is_not_swallowed(
+    settings: Config, i18n: I18n
+) -> None:
+    """Only a keyboard already gone or a message already gone is a normal end
+    of the fallback; any other refusal is a failure to report."""
+    update = _press()
+    chat_id, message_id = _ids(update)
+    async with running_bot(settings, i18n, UseCases()) as running:
+        _refuse_delete(running, update, "message can't be deleted for everyone")
+        running.session.queue(
+            EditMessageReplyMarkup,
+            _bad_request(
+                EditMessageReplyMarkup(chat_id=chat_id, message_id=message_id),
+                "chat not found",
+            ),
+        )
+        with captured_logs("src.core.telegram.errors") as records:
+            await running.feed(update)
+        assert [record.getMessage() for record in records] == [
+            "Unhandled TelegramBadRequest"
+        ]
+        assert _answer(running).text != TOO_OLD_EN
