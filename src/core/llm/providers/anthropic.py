@@ -99,9 +99,8 @@ _STOPS: Mapping[str, LLMStop] = {
 
 
 def _stop(reason: str | None) -> LLMStop:
-    # end_turn, stop_sequence, and a pause_turn whose answer does not end in
-    # a search (empty, or text): nothing waits on the server, so the turn is
-    # over. One that does end in a search is continued in `_send`.
+    # end_turn and stop_sequence; also pause_turn, which `_send` continues or
+    # raises, so it is never the stop of a returned answer.
     return _STOPS.get(reason or "", "end")
 
 
@@ -214,7 +213,7 @@ class AnthropicLLMClient:
             request, model=model, output_format=output_format
         )
         continuations = 0
-        while _paused_in_search(response):
+        while response.stop_reason == "pause_turn":
             search = request.web_search
             # max_uses holds per HTTP request; lowered here, it holds for the
             # whole call.
@@ -226,11 +225,16 @@ class AnthropicLLMClient:
                     "search turn still paused", provider=_PROVIDER, usage=response.usage
                 )
             continuations += 1
-            # The paused answer goes back as the last assistant turn, and the
-            # API carries on from it.
+            # The paused answer goes back unchanged as the last assistant turn,
+            # and the API carries on from it; an empty one cannot be sent, and
+            # the request as it was resumes the same way.
             continued = dataclasses.replace(
                 request,
-                messages=[*request.messages, response.assistant_turn],
+                messages=(
+                    [*request.messages, response.assistant_turn]
+                    if response.content
+                    else request.messages
+                ),
                 web_search=dataclasses.replace(search, max_uses=left),
             )
             try:
@@ -555,16 +559,6 @@ def _answer_block(block: AnthropicContentBlock) -> AnswerBlock | None:
         case _:
             # Other server tools and kinds this client never asks for.
             return None
-
-
-def _paused_in_search(response: LLMResponse) -> bool:
-    """The API paused the turn and the answer ends in a search block, whose
-    result the server still owes."""
-    return (
-        response.stop_reason == "pause_turn"
-        and bool(response.content)
-        and isinstance(response.content[-1], ProviderBlock)
-    )
 
 
 def _found_pages(blocks: Iterable[AnthropicContentBlock]) -> list[WebSource]:

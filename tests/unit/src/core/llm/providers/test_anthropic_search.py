@@ -225,23 +225,37 @@ async def test_a_paused_turn_with_no_searches_left_fails_at_once(
     assert len(server.requests) == 1
 
 
-@pytest.mark.parametrize(
-    "content",
-    [(), (anthropic_text("Partly answered."),)],
-    ids=["empty", "ends-in-text"],
-)
-async def test_a_pause_not_ending_in_a_search_is_the_answer(
-    server: ScriptedLLMServer, content: tuple[dict[str, Any], ...]
-) -> None:
-    """Nothing waits on the server, and resending text as the last assistant
-    turn is a prefill the current models refuse with a 400."""
-    server.reply(anthropic_message(*content, stop_reason="pause_turn"))
+async def test_a_pause_ending_in_text_is_resent_too(server: ScriptedLLMServer) -> None:
+    """The stop reason, not the last block, says the turn is unfinished: the
+    API resumes any paused answer sent back unchanged."""
+    paused = anthropic_message(
+        anthropic_text("Looking further."), stop_reason="pause_turn"
+    )
+    server.reply(paused)
+    server.reply(anthropic_message(anthropic_text("done")))
 
     response = await make_client(server).complete(request())
 
-    assert len(server.requests) == 1
-    assert response.stop == "end"
-    assert len(response.content) == len(content)
+    assert server.bodies()[1]["messages"][-1] == {
+        "role": "assistant",
+        "content": paused["content"],
+    }
+    assert response.text == "Looking further.done"
+
+
+async def test_an_empty_pause_resends_the_request_as_it_was(
+    server: ScriptedLLMServer,
+) -> None:
+    """An empty assistant turn is a 400; the request as it was resumes the
+    turn the same way."""
+    server.reply(anthropic_message(stop_reason="pause_turn"))
+    server.reply(anthropic_message(anthropic_text("done")))
+
+    response = await make_client(server).complete(request())
+
+    first, second = server.bodies()
+    assert second["messages"] == first["messages"]
+    assert response.text == "done"
 
 
 async def test_an_outage_on_a_resend_keeps_what_was_billed(

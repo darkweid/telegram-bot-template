@@ -273,8 +273,7 @@ it against these: the model may name a page it never saw.
   turn the API pauses mid-search is resent up to twice, with `max_uses`
   lowered by the searches already run so the cap holds for the whole call,
   and returned as one answer; a turn still paused after that, or with no
-  searches left, is an `LLMOutputError` with the usage billed so far. A
-  pause whose answer does not end in a search is the answer as it is.
+  searches left, is an `LLMOutputError` with the usage billed so far.
   Search must be enabled for the organization in the Anthropic Console:
   without it every such request is a 400, which reads as an outage and goes
   to the fallback with a developer alert.
