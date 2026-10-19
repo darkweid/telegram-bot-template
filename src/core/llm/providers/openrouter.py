@@ -284,9 +284,12 @@ async def checked_completion(call: Awaitable[object]) -> ChatCompletion:
     return completion
 
 
-def first_choice(completion: ChatCompletion) -> Choice:
+def first_choice(
+    completion: ChatCompletion, *, usage: LLMUsage | None = None
+) -> Choice:
     """The answer's choice, once OpenRouter reported no failure and no
-    refusal. A refusal is billed: LLMRefused carries the completion's usage.
+    refusal. A refusal is billed: LLMRefused carries `usage`, the
+    completion's own when not given.
     """
     if not completion.choices:
         raise LLMUnavailable("OpenRouter returned no choices", provider=_PROVIDER)
@@ -299,7 +302,7 @@ def first_choice(completion: ChatCompletion) -> Choice:
         raise LLMRefused(
             f"OpenRouter finish_reason={finish_reason}",
             provider=_PROVIDER,
-            usage=completion_usage(completion),
+            usage=completion_usage(completion) if usage is None else usage,
         )
     return choice
 
@@ -473,7 +476,11 @@ def _response(
     latency_ms: int,
     tool_names: frozenset[str],
 ) -> LLMResponse:
-    choice = first_choice(completion)
+    usage = completion_usage(completion)
+    if searched:
+        # The plugin runs whenever it is on, so a refusal paid for its search.
+        usage = dataclasses.replace(usage, web_searches=_web_searches(completion))
+    choice = first_choice(completion, usage=usage)
     finish_reason: str | None = choice.finish_reason
     stop = _stop(finish_reason)
     tool_calls = choice.message.tool_calls or []
@@ -481,9 +488,6 @@ def _response(
         # Some providers behind OpenRouter report "stop" with tool calls; a
         # loop that reads `stop` would drop them. The raw reason is kept.
         stop = "tool_use"
-    usage = completion_usage(completion)
-    if searched:
-        usage = dataclasses.replace(usage, web_searches=_web_searches(completion))
     if stop == "max_tokens" and (structured or tool_calls):
         # Truncated JSON fails validation again on a repair attempt that has
         # even less room left, and a cut tool call carries half its arguments,

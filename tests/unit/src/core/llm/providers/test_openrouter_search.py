@@ -5,6 +5,7 @@ import pytest
 
 from src.core.llm.agent import ToolResult, run_agent
 from src.core.llm.enums import LLMProviderName, ModelTier
+from src.core.llm.errors import LLMRefused
 from src.core.llm.providers.openrouter import OpenRouterLLMClient
 from src.core.llm.types import (
     LLMMessage,
@@ -120,6 +121,24 @@ async def test_an_unreadable_search_count_is_the_plugins_one(
     response = await make_client(server).complete(request())
 
     assert response.usage.web_searches == 1
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{"refusal": "No."}, {"finish_reason": "content_filter"}],
+    ids=["refusal", "content_filter"],
+)
+async def test_a_refused_search_still_counts_its_search(
+    server: ScriptedLLMServer, answer: dict[str, Any]
+) -> None:
+    """The plugin runs whenever it is on, so a refusal was billed for it."""
+    server.reply(openrouter_completion(**answer))
+
+    with pytest.raises(LLMRefused) as caught:
+        await make_client(server).complete(request())
+
+    assert caught.value.usage is not None
+    assert caught.value.usage.web_searches == 1
 
 
 async def test_a_plain_request_counts_no_search(server: ScriptedLLMServer) -> None:
