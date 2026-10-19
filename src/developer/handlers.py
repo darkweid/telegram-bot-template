@@ -78,7 +78,7 @@ async def reset_menu(
         case MenuReset.BLOCKED:
             text = (
                 f"Chat {chat_id} has blocked the bot; "
-                "the first bot restart after it unblocks removes its menu."
+                "a bot restart after it unblocks removes its menu."
             )
         case MenuReset.RECORD_KEPT:
             text = (

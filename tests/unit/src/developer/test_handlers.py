@@ -293,7 +293,7 @@ async def test_reset_menu_records_a_chat_that_blocked_the_bot(
         [reply] = running.session.sent(SendMessage)
     assert await record.menus.known() == {7}
     assert reply.text == (
-        "Chat 7 has blocked the bot; the first bot restart after it unblocks "
+        "Chat 7 has blocked the bot; a bot restart after it unblocks "
         "removes its menu."
     )
 
