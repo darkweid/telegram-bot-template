@@ -78,3 +78,28 @@ def test_a_cancelled_call_logs_no_usage_even_when_given_some() -> None:
     line = record.getMessage()
     assert "outcome=Cancelled input_tokens=0 output_tokens=0" in line
     assert "cost_usd=unknown" in line
+
+
+def test_the_line_counts_web_searches() -> None:
+    """Searches are billed apart from tokens: the line that explains a cost
+    must show how many there were."""
+    with captured_logs("src.core.llm.reporting") as records:
+        report_llm_call(
+            provider=LLMProviderName.ANTHROPIC,
+            model="claude-sonnet-5-5",
+            purpose="note_summary",
+            usage=LLMUsage(input_tokens=10, output_tokens=5, web_searches=2),
+            error=None,
+            latency_ms=12,
+        )
+        report_llm_call(
+            provider=LLMProviderName.ANTHROPIC,
+            model="claude-sonnet-5-5",
+            purpose="note_summary",
+            usage=None,
+            error=LLMTimeout("read timeout"),
+            latency_ms=12,
+        )
+    searched, failed = (record.getMessage() for record in records)
+    assert "cache_write_tokens=0 web_searches=2 cost_usd=" in searched
+    assert "web_searches=0" in failed

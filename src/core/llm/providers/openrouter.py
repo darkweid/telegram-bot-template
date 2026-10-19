@@ -1,15 +1,16 @@
 import base64
 from collections.abc import Awaitable, Mapping, Sequence
+import dataclasses
 from decimal import Decimal
 from functools import partial
 import json
 import time
 from types import MappingProxyType
-from typing import cast
+from typing import Final, cast
 
 import httpx2
 import openai
-from openai import AsyncOpenAI, Omit, omit, pydantic_function_tool
+from openai import AsyncOpenAI, Omit, not_given, omit, pydantic_function_tool
 from openai.lib import type_to_response_format_param
 from openai.types.chat import (
     ChatCompletion,
@@ -57,11 +58,20 @@ from src.core.llm.types import (
     TextBlock,
     ToolResultBlock,
     ToolUseBlock,
+    WebSearch,
+    WebSource,
+    unique_sources,
 )
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
 _PROVIDER = LLMProviderName.OPENROUTER
+# The web plugin's results per search; it searches once per request.
+WEB_RESULTS: Final = 5
+# Named so the plugin never falls to a vendor's native search, which lets the
+# model search any number of times, ignores max_results and, on some vendors,
+# include_domains.
+WEB_ENGINE: Final = "exa"
 
 # The SDK builds a completion without validating it, so a JSON body that is
 # no completion (a choice without a message, a null usage count) fails with
@@ -73,12 +83,21 @@ class OpenRouterLLMClient:
     """LLMClient over OpenRouter's OpenAI-compatible chat completions API.
 
     Retries (429, 5xx, connection errors) and the per-attempt timeout are the
-    SDK's own, set from LLM_MAX_RETRIES and LLM_TIMEOUT_SECONDS. `cache_system`
+    SDK's own, set from LLM_MAX_RETRIES and LLM_TIMEOUT_SECONDS;
+    `LLMRequest.timeout_seconds` bounds each attempt. `cache_system`
     marks the system prompt for `anthropic/*` models only: the other vendors
     cache repeated prompt prefixes on their own. `parallel_tool_calls` is never
     sent: OpenRouter does not know it for Anthropic models, so an answer may
     carry several calls. The cost comes from OpenRouter's
-    `usage.cost`, so no price table is needed here.
+    `usage.cost`, so no price table is needed here; it includes the price of
+    a web search.
+
+    `LLMRequest.web_search` turns on OpenRouter's `web` plugin on the
+    WEB_ENGINE engine, which searches once per request, so once per step of an
+    agent loop: `max_uses` does not map onto it, `allowed_domains` becomes
+    `include_domains`. The answer's URL citations come back as `sources`; a
+    malformed one is skipped. Anthropic's server blocks in the history are
+    dropped like any other provider's blocks. `structured` refuses a search.
 
     The model is the request's own or the configured one of its tier, and the
     effort the request's own or the one `efforts` holds for its tier; a tier
@@ -163,6 +182,14 @@ class OpenRouterLLMClient:
                 extra_body=_extra_body(
                     request.effort or self._efforts.get(request.tier),
                     structured=structured,
+                    web_search=request.web_search,
+                ),
+                # not_given keeps the client's own timeout; omit is no value
+                # for the transport and would break the request.
+                timeout=(
+                    not_given
+                    if request.timeout_seconds is None
+                    else request.timeout_seconds
                 ),
             )
         )
@@ -171,6 +198,7 @@ class OpenRouterLLMClient:
             return _response(
                 completion,
                 structured=structured,
+                searched=request.web_search is not None,
                 latency_ms=latency_ms,
                 tool_names=frozenset(tool.name for tool in request.tools),
             )
@@ -256,9 +284,12 @@ async def checked_completion(call: Awaitable[object]) -> ChatCompletion:
     return completion
 
 
-def first_choice(completion: ChatCompletion) -> Choice:
+def first_choice(
+    completion: ChatCompletion, *, usage: LLMUsage | None = None
+) -> Choice:
     """The answer's choice, once OpenRouter reported no failure and no
-    refusal. A refusal is billed: LLMRefused carries the completion's usage.
+    refusal. A refusal is billed: LLMRefused carries `usage`, the
+    completion's own when not given.
     """
     if not completion.choices:
         raise LLMUnavailable("OpenRouter returned no choices", provider=_PROVIDER)
@@ -271,7 +302,7 @@ def first_choice(completion: ChatCompletion) -> Choice:
         raise LLMRefused(
             f"OpenRouter finish_reason={finish_reason}",
             provider=_PROVIDER,
-            usage=completion_usage(completion),
+            usage=completion_usage(completion) if usage is None else usage,
         )
     return choice
 
@@ -408,8 +439,19 @@ def _tool_choice(request: LLMRequest) -> ChatCompletionToolChoiceOptionParam | O
     return request.tool_choice if request.tools else omit
 
 
-def _extra_body(effort: Effort | None, *, structured: bool) -> dict[str, object] | None:
+def _extra_body(
+    effort: Effort | None, *, structured: bool, web_search: WebSearch | None
+) -> dict[str, object] | None:
     body: dict[str, object] = {}
+    if web_search is not None:
+        plugin: dict[str, object] = {
+            "id": "web",
+            "engine": WEB_ENGINE,
+            "max_results": WEB_RESULTS,
+        }
+        if web_search.allowed_domains:
+            plugin["include_domains"] = list(web_search.allowed_domains)
+        body["plugins"] = [plugin]
     if structured:
         # Without require_parameters OpenRouter may route to a provider that
         # ignores response_format and answers free text.
@@ -430,10 +472,15 @@ def _response(
     completion: ChatCompletion,
     *,
     structured: bool,
+    searched: bool,
     latency_ms: int,
     tool_names: frozenset[str],
 ) -> LLMResponse:
-    choice = first_choice(completion)
+    usage = completion_usage(completion)
+    if searched:
+        # The plugin runs whenever it is on, so a refusal paid for its search.
+        usage = dataclasses.replace(usage, web_searches=_web_searches(completion))
+    choice = first_choice(completion, usage=usage)
     finish_reason: str | None = choice.finish_reason
     stop = _stop(finish_reason)
     tool_calls = choice.message.tool_calls or []
@@ -441,7 +488,6 @@ def _response(
         # Some providers behind OpenRouter report "stop" with tool calls; a
         # loop that reads `stop` would drop them. The raw reason is kept.
         stop = "tool_use"
-    usage = completion_usage(completion)
     if stop == "max_tokens" and (structured or tool_calls):
         # Truncated JSON fails validation again on a repair attempt that has
         # even less room left, and a cut tool call carries half its arguments,
@@ -481,7 +527,36 @@ def _response(
         stop=stop,
         stop_reason=finish_reason,
         latency_ms=latency_ms,
+        sources=_sources(choice),
     )
+
+
+def _web_searches(completion: ChatCompletion) -> int:
+    """The count the provider reports, else the plugin's one search."""
+    extra = {} if completion.usage is None else completion.usage.model_extra or {}
+    server_tools = extra.get("server_tool_use")
+    if isinstance(server_tools, dict):
+        count = server_tools.get("web_search_requests")
+        if isinstance(count, int):
+            return count
+    return 1
+
+
+def _sources(choice: Choice) -> tuple[WebSource, ...]:
+    # Read field by field: the SDK does not validate annotations, and a bad
+    # citation must not cost the billed answer around it.
+    found: list[WebSource] = []
+    for annotation in choice.message.annotations or []:
+        if getattr(annotation, "type", None) != "url_citation":
+            continue
+        citation = getattr(annotation, "url_citation", None)
+        url = getattr(citation, "url", None)
+        title = getattr(citation, "title", None)
+        if isinstance(url, str) and url:
+            found.append(
+                WebSource(url=url, title=title if isinstance(title, str) else "")
+            )
+    return unique_sources(found)
 
 
 def _cut_name(

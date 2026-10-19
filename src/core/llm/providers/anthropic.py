@@ -1,13 +1,21 @@
 import base64
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 import dataclasses
+from decimal import Decimal
 from functools import partial
 import time
 from types import MappingProxyType
-from typing import Literal, cast
+from typing import Final, Literal, cast
 
 import anthropic
-from anthropic import AsyncAnthropic, Omit, omit, transform_schema
+from anthropic import (
+    AsyncAnthropic,
+    NotGiven,
+    Omit,
+    not_given,
+    omit,
+    transform_schema,
+)
 from anthropic.types import (
     Base64ImageSourceParam,
     CacheControlEphemeralParam,
@@ -19,6 +27,7 @@ from anthropic.types import (
     MessageParam,
     OutputConfigParam,
     RedactedThinkingBlock as AnthropicRedactedThinkingBlock,
+    ServerToolUseBlock as AnthropicServerToolUseBlock,
     TextBlock as AnthropicTextBlock,
     TextBlockParam,
     ThinkingBlock as AnthropicThinkingBlock,
@@ -27,8 +36,11 @@ from anthropic.types import (
     ToolChoiceParam,
     ToolParam,
     ToolResultBlockParam,
+    ToolUnionParam,
     ToolUseBlock as AnthropicToolUseBlock,
     ToolUseBlockParam,
+    WebSearchTool20260209Param,
+    WebSearchToolResultBlock as AnthropicWebSearchToolResultBlock,
 )
 import httpx2
 from pydantic import BaseModel, JsonValue
@@ -43,9 +55,10 @@ from src.core.llm.errors import (
     LLMUnavailable,
 )
 from src.core.llm.reporting import billed_usage, report_llm_call
-from src.core.llm.structured import validated_with_repair
+from src.core.llm.structured import combine_usage, validated_with_repair
 from src.core.llm.types import (
     UNKNOWN_TOOL_NAME,
+    WEB_SEARCH_TOOL_NAME,
     AnswerBlock,
     ContentBlock,
     Effort,
@@ -59,12 +72,22 @@ from src.core.llm.types import (
     TextBlock,
     ToolResultBlock,
     ToolUseBlock,
+    WebSource,
+    unique_sources,
 )
-from src.core.llm.usage.pricing import PricingTable
+from src.core.llm.usage.pricing import COST_QUANTUM, PricingTable
 
 ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 
 _PROVIDER = LLMProviderName.ANTHROPIC
+
+WEB_SEARCH_TOOL: Final = "web_search_20260209"
+# The list price, $10 per 1000 searches (checked 2026-10-19): the API
+# reports the count, not its cost.
+WEB_SEARCH_USD: Final = Decimal("0.01")
+# A search turn the API pauses is resent this many times at most; one that
+# still pauses is an LLMOutputError rather than billing on.
+PAUSE_TURNS_MAX: Final = 2
 
 # Must list what IMAGE_MEDIA_TYPES does (test_the_image_types_match_...).
 type ImageMediaType = Literal["image/jpeg", "image/png", "image/gif", "image/webp"]
@@ -77,7 +100,8 @@ _STOPS: Mapping[str, LLMStop] = {
 
 
 def _stop(reason: str | None) -> LLMStop:
-    # end_turn, stop_sequence, pause_turn: the turn is over either way.
+    # end_turn and stop_sequence; also pause_turn, which `_send` continues or
+    # raises, so it is never the stop of a returned answer.
     return _STOPS.get(reason or "", "end")
 
 
@@ -87,7 +111,8 @@ class AnthropicLLMClient:
     Retries (408, 409, 429, 5xx, connection errors) and the per-attempt
     timeout are the SDK's own, set from LLM_MAX_RETRIES and
     LLM_TIMEOUT_SECONDS. The cost is computed from the response's usage with
-    the price table: the API does not return one.
+    the price table: the API does not return one. `LLMRequest.timeout_seconds`
+    bounds each attempt, not the call: retries and continuations each get it.
 
     The model is the request's own or the configured one of its tier, and the
     call is priced by that id. The effort is likewise the request's own or the
@@ -105,6 +130,18 @@ class AnthropicLLMClient:
     offered: the current models reject them, as noted for `structured`.
     Thinking is not requested: the current models think on their own, and
     their signed blocks come back as `ProviderBlock`s.
+
+    `LLMRequest.web_search` adds the server-side search tool, callable by the
+    model directly only. Its calls and results come back as `ProviderBlock`s
+    (the API checks their encrypted content when they are sent back), the
+    pages of successful results and of the answer's citations as `sources`,
+    and their count prices at WEB_SEARCH_USD each. A turn the API pauses
+    mid-search is resent up to PAUSE_TURNS_MAX times, with `max_uses` lowered
+    by the searches already run, and returned as one answer with the usage of
+    every part; one still paused after that is an LLMOutputError, since its
+    unanswered search would fail the next request of a conversation. Search
+    must be enabled for the organization in the Console: otherwise every
+    such request is a 400. `structured` refuses a search.
     """
 
     def __init__(
@@ -173,6 +210,62 @@ class AnthropicLLMClient:
         model: str,
         output_format: JSONOutputFormatParam | None,
     ) -> LLMResponse:
+        response = await self._send_once(
+            request, model=model, output_format=output_format
+        )
+        continuations = 0
+        while response.stop_reason == "pause_turn":
+            search = request.web_search
+            # max_uses holds per HTTP request; lowered here, it holds for the
+            # whole call.
+            left = (
+                0 if search is None else search.max_uses - response.usage.web_searches
+            )
+            if search is None or left < 1 or continuations == PAUSE_TURNS_MAX:
+                raise LLMOutputError(
+                    "search turn still paused", provider=_PROVIDER, usage=response.usage
+                )
+            continuations += 1
+            # The paused answer goes back unchanged as the last assistant turn,
+            # and the API carries on from it; an empty one cannot be sent, and
+            # the request as it was resumes the same way.
+            continued = dataclasses.replace(
+                request,
+                messages=(
+                    [*request.messages, response.assistant_turn]
+                    if response.content
+                    else request.messages
+                ),
+                web_search=dataclasses.replace(search, max_uses=left),
+            )
+            try:
+                part = await self._send_once(
+                    continued, model=model, output_format=output_format
+                )
+            except LLMError as error:
+                # The parts already answered were billed.
+                error.usage = (
+                    response.usage
+                    if error.usage is None
+                    else combine_usage(response.usage, error.usage)
+                )
+                raise
+            response = dataclasses.replace(
+                part,
+                content=[*response.content, *part.content],
+                usage=combine_usage(response.usage, part.usage),
+                latency_ms=response.latency_ms + part.latency_ms,
+                sources=unique_sources([*response.sources, *part.sources]),
+            )
+        return response
+
+    async def _send_once(
+        self,
+        request: LLMRequest,
+        *,
+        model: str,
+        output_format: JSONOutputFormatParam | None,
+    ) -> LLMResponse:
         # Built before the try: a request the adapter cannot build is the
         # caller's bug, and read as an outage it would switch to the fallback.
         system = _system(request)
@@ -189,6 +282,11 @@ class AnthropicLLMClient:
             if request.cache_system
             else omit
         )
+        # not_given keeps the client's own timeout; omit is no value for the
+        # transport and would break the request.
+        timeout: float | NotGiven = (
+            not_given if request.timeout_seconds is None else request.timeout_seconds
+        )
         started = time.perf_counter()
         try:
             message = await self._client.messages.create(
@@ -200,6 +298,7 @@ class AnthropicLLMClient:
                 tool_choice=tool_choice,
                 output_config=output_config,
                 cache_control=cache_control,
+                timeout=timeout,
             )
         except anthropic.APITimeoutError:
             raise LLMTimeout(
@@ -254,9 +353,22 @@ class AnthropicLLMClient:
             output_tokens=message.usage.output_tokens,
             cache_read_tokens=message.usage.cache_read_input_tokens or 0,
             cache_write_tokens=message.usage.cache_creation_input_tokens or 0,
+            web_searches=(
+                0
+                if message.usage.server_tool_use is None
+                else message.usage.server_tool_use.web_search_requests
+            ),
         )
         # Priced by the requested id: the price table and the config use it.
-        usage = dataclasses.replace(tokens, cost_usd=self._pricing.cost(model, tokens))
+        token_cost = self._pricing.cost(model, tokens)
+        cost = (
+            None
+            if token_cost is None
+            else (token_cost + tokens.web_searches * WEB_SEARCH_USD).quantize(
+                COST_QUANTUM
+            )
+        )
+        usage = dataclasses.replace(tokens, cost_usd=cost)
         if message.stop_reason == "refusal":
             category = (
                 None if message.stop_details is None else message.stop_details.category
@@ -295,6 +407,7 @@ class AnthropicLLMClient:
                 for block in (_answer_block(item) for item in message.content)
                 if block is not None
             ]
+            sources = unique_sources(_found_pages(message.content))
         except (AttributeError, TypeError):
             # A tool call whose input is not an object, or a block the SDK
             # built without a field it needs: nothing in the answer can be
@@ -312,6 +425,7 @@ class AnthropicLLMClient:
             stop=stop,
             stop_reason=message.stop_reason,
             latency_ms=latency_ms,
+            sources=sources,
         )
 
     def _report(
@@ -433,20 +547,42 @@ def _answer_block(block: AnthropicContentBlock) -> AnswerBlock | None:
                 name=block.name,
                 input=cast(dict[str, JsonValue], block.input),
             )
-        case AnthropicThinkingBlock() | AnthropicRedactedThinkingBlock():
+        case (
+            AnthropicThinkingBlock()
+            | AnthropicRedactedThinkingBlock()
+            | AnthropicServerToolUseBlock()
+            | AnthropicWebSearchToolResultBlock()
+        ):
             return ProviderBlock(
                 provider=_PROVIDER,
                 data=cast(JsonValue, block.model_dump(mode="json", exclude_none=True)),
             )
         case _:
-            # Server tools and other kinds this client never asks for.
+            # Other server tools and kinds this client never asks for.
             return None
 
 
-def _tools(request: LLMRequest) -> list[ToolParam] | Omit:
-    if not request.tools:
-        return omit
-    return [
+def _found_pages(blocks: Iterable[AnthropicContentBlock]) -> list[WebSource]:
+    """The pages of successful search results, then those the text cites."""
+    results: list[WebSource] = []
+    cited: list[WebSource] = []
+    for block in blocks:
+        match block:
+            case AnthropicWebSearchToolResultBlock(content=list() as pages):
+                results.extend(
+                    WebSource(url=page.url, title=page.title) for page in pages
+                )
+            case AnthropicTextBlock(citations=list() as citations):
+                cited.extend(
+                    WebSource(url=citation.url, title=citation.title or "")
+                    for citation in citations
+                    if citation.type == "web_search_result_location"
+                )
+    return [*results, *cited]
+
+
+def _tools(request: LLMRequest) -> list[ToolUnionParam] | Omit:
+    tools: list[ToolUnionParam] = [
         ToolParam(
             name=tool.name,
             description=tool.description,
@@ -454,6 +590,17 @@ def _tools(request: LLMRequest) -> list[ToolParam] | Omit:
         )
         for tool in request.tools
     ]
+    if request.web_search is not None:
+        search = WebSearchTool20260209Param(
+            type=WEB_SEARCH_TOOL,
+            name=WEB_SEARCH_TOOL_NAME,
+            max_uses=request.web_search.max_uses,
+            allowed_callers=["direct"],
+        )
+        if request.web_search.allowed_domains:
+            search["allowed_domains"] = list(request.web_search.allowed_domains)
+        tools.append(search)
+    return tools or omit
 
 
 def _tool_choice(request: LLMRequest) -> ToolChoiceParam | Omit:

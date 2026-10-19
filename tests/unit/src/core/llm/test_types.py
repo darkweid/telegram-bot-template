@@ -8,6 +8,9 @@ from src.core.llm.enums import LLMProviderName, ModelTier
 from src.core.llm.types import (
     MAX_IMAGE_BYTES,
     PURPOSE_MAX_LENGTH,
+    WEB_SEARCH_DOMAINS_MAX,
+    WEB_SEARCH_MAX_USES,
+    WEB_SEARCH_TOOL_NAME,
     ImageBlock,
     LLMMessage,
     LLMRequest,
@@ -18,6 +21,9 @@ from src.core.llm.types import (
     TextBlock,
     ToolResultBlock,
     ToolUseBlock,
+    WebSearch,
+    WebSource,
+    unique_sources,
 )
 
 HELLO = (LLMMessage(role="user", content="hello"),)
@@ -149,6 +155,22 @@ def test_two_tools_of_one_name_are_refused() -> None:
         LLMRequest(purpose="test", messages=HELLO, tools=(tool, tool))
 
 
+def test_a_tool_named_like_the_search_is_refused_with_a_search() -> None:
+    """Anthropic would get two tools of one name and the model could call
+    the wrong one; without a search the name is free."""
+    tool = LLMTool(name=WEB_SEARCH_TOOL_NAME, description="d", args=Lookup)
+
+    with pytest.raises(ValueError, match=WEB_SEARCH_TOOL_NAME):
+        LLMRequest(
+            purpose="test",
+            messages=HELLO,
+            tools=(tool,),
+            web_search=WebSearch(max_uses=1),
+        )
+
+    assert LLMRequest(purpose="test", messages=HELLO, tools=(tool,)).tools
+
+
 def test_a_request_defaults_to_the_medium_tier_without_tools() -> None:
     """The defaults keep every existing call as it was: the medium tier is
     LLM_MODEL, the model a request without a tier always went to."""
@@ -188,3 +210,80 @@ def test_the_assistant_turn_keeps_every_block_in_order() -> None:
 
 def test_an_empty_answer_still_makes_an_assistant_turn() -> None:
     assert _response().assistant_turn == LLMMessage(role="assistant", content="")
+
+
+@pytest.mark.parametrize("max_uses", [0, WEB_SEARCH_MAX_USES + 1])
+def test_web_search_max_uses_is_bounded(max_uses: int) -> None:
+    """Every search is billed: a caller's typo must not buy a hundred of them
+    on one call, and zero would send a tool the model can never use."""
+    with pytest.raises(ValueError, match="max_uses"):
+        WebSearch(max_uses=max_uses)
+
+
+@pytest.mark.parametrize("max_uses", [1, WEB_SEARCH_MAX_USES])
+def test_web_search_takes_the_bounds(max_uses: int) -> None:
+    assert WebSearch(max_uses=max_uses).max_uses == max_uses
+
+
+@pytest.mark.parametrize(
+    "domain",
+    [
+        "",
+        "https://example.com",
+        "example.com/path",
+        "exa mple.com",
+        "localhost",
+        "пример.рф",
+        "-example.com",
+        "example-.com",
+        "127.0.0.1",
+        "exa_mple.com",
+        f"{'a' * 64}.com",
+    ],
+)
+def test_an_allowed_domain_must_be_a_host_name(domain: str) -> None:
+    """The providers take bare domains; anything else is the caller's bug, and
+    a 400 for it would read as an outage and switch to the fallback."""
+    with pytest.raises(ValueError, match="domain"):
+        WebSearch(max_uses=1, allowed_domains=(domain,))
+
+
+@pytest.mark.parametrize(
+    "domain",
+    ["example.com", "shop.example.co.uk", "xn--e1afmkfd.xn--p1ai", "Ex-1.example.org"],
+)
+def test_a_host_name_is_an_allowed_domain(domain: str) -> None:
+    assert WebSearch(max_uses=1, allowed_domains=(domain,)).allowed_domains == (domain,)
+
+
+def test_allowed_domains_are_bounded() -> None:
+    """Anthropic refuses a longer list with a 400."""
+    domains = tuple(f"site{n}.example" for n in range(WEB_SEARCH_DOMAINS_MAX + 1))
+
+    with pytest.raises(ValueError, match="allowed_domains"):
+        WebSearch(max_uses=1, allowed_domains=domains)
+
+    assert WebSearch(max_uses=1, allowed_domains=domains[:-1]).allowed_domains
+
+
+def test_unique_sources_keep_the_first_of_each_url() -> None:
+    first, other = WebSource("https://a.example", "A"), WebSource(
+        "https://b.example", ""
+    )
+    again = WebSource("https://a.example", "A again")
+
+    assert unique_sources([first, other, again]) == (first, other)
+
+
+@pytest.mark.parametrize("timeout", [0, -1.0])
+def test_a_request_timeout_must_be_positive(timeout: float) -> None:
+    """A zero bound would fail every attempt at once and report an outage."""
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        LLMRequest(purpose="test", messages=HELLO, timeout_seconds=timeout)
+
+
+def test_web_searches_must_be_an_integer() -> None:
+    """A malformed body may hand over a null count; refused inside the
+    adapter's guard, not in the log line or the llm_usage insert."""
+    with pytest.raises(TypeError, match="integers"):
+        LLMUsage(input_tokens=1, output_tokens=1, web_searches=None)  # type: ignore[arg-type]

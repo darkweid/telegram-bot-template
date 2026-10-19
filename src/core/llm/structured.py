@@ -24,12 +24,15 @@ REPAIR_INSTRUCTION = (
 
 
 def refuse_tools(request: LLMRequest) -> None:
-    """Raises ValueError for a structured request with tools, before anything
-    is sent."""
+    """Raises ValueError for a structured request with tools or a web search,
+    before anything is sent."""
     if request.tools:
         # Neither API combines a response schema with tools the same way; this
         # is the caller's mistake and is refused before anything is billed.
         raise ValueError("structured output takes no tools")
+    if request.web_search is not None:
+        # Search results and a JSON output format are not combined either.
+        raise ValueError("structured output takes no web_search")
 
 
 async def validated_with_repair[T: BaseModel](
@@ -100,7 +103,8 @@ def _repair_request(
 
 
 def combine_usage(first: LLMUsage, second: LLMUsage) -> LLMUsage:
-    """Usage of a call that took a repair attempt: both requests were billed.
+    """Usage of a call that took two requests (a repair attempt, a paused
+    turn resent): both were billed.
 
     The cost stays unknown if either attempt's cost is unknown, rather than
     reporting part of it as the whole.
@@ -116,4 +120,5 @@ def combine_usage(first: LLMUsage, second: LLMUsage) -> LLMUsage:
         cache_read_tokens=first.cache_read_tokens + second.cache_read_tokens,
         cache_write_tokens=first.cache_write_tokens + second.cache_write_tokens,
         cost_usd=cost,
+        web_searches=first.web_searches + second.web_searches,
     )

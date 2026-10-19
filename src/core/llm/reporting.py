@@ -31,11 +31,11 @@ def report_llm_call(
 ) -> None:
     """Write the one log line of an LLM call.
 
-    It carries the provider, model, purpose, token counts, cost and latency -
-    never the prompt or the answer: those are user data. Sentry's logging
-    integration keeps the line as the call's one breadcrumb. The exchange
-    itself is logged only by RecordingLLMClient and RecordingTranscriber
-    under LLM_LOG_CONTENT.
+    It carries the provider, model, purpose, token counts, web searches, cost
+    and latency - never the prompt, the answer or what a search found: those
+    are user data. Sentry's logging integration keeps the line as the call's
+    one breadcrumb. The exchange itself is logged only by RecordingLLMClient
+    and RecordingTranscriber under LLM_LOG_CONTENT.
 
     `usage` is what the call was billed (`billed_usage`). `cancelled` is a
     call cut short by its caller (a deadline, a stopping bot): outcome
@@ -50,12 +50,13 @@ def report_llm_call(
     output_tokens = 0 if usage is None else usage.output_tokens
     cache_read_tokens = 0 if usage is None else usage.cache_read_tokens
     cache_write_tokens = 0 if usage is None else usage.cache_write_tokens
+    web_searches = 0 if usage is None else usage.web_searches
     cost = "unknown" if usage is None or usage.cost_usd is None else str(usage.cost_usd)
     logger.log(
         logging.INFO if outcome == "ok" else logging.WARNING,
         "LLM call provider=%s model=%s purpose=%s outcome=%s input_tokens=%d "
         "output_tokens=%d cache_read_tokens=%d cache_write_tokens=%d "
-        "cost_usd=%s latency_ms=%d",
+        "web_searches=%d cost_usd=%s latency_ms=%d",
         provider,
         model,
         purpose,
@@ -64,6 +65,7 @@ def report_llm_call(
         output_tokens,
         cache_read_tokens,
         cache_write_tokens,
+        web_searches,
         cost,
         latency_ms,
     )

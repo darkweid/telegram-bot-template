@@ -568,7 +568,6 @@ async def test_an_empty_text_block_is_not_sent(server: ScriptedLLMServer) -> Non
     ("stop_reason", "stop"),
     [
         ("model_context_window_exceeded", "max_tokens"),
-        ("pause_turn", "end"),
         ("stop_sequence", "end"),
     ],
 )
@@ -576,7 +575,8 @@ async def test_every_stop_reason_maps_to_a_stop(
     server: ScriptedLLMServer, stop_reason: str, stop: str
 ) -> None:
     """A loop reads `stop`, not the raw reason: a full context window is as
-    final as max_tokens, and a paused or sequence-stopped turn is over."""
+    final as max_tokens, and a sequence-stopped turn is over (a paused one is
+    continued: test_anthropic_search)."""
     server.reply(anthropic_message(anthropic_text("Part"), stop_reason=stop_reason))
 
     response = await make_client(server).complete(request())
