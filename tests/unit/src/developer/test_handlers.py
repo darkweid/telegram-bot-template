@@ -197,7 +197,7 @@ async def test_reset_menu_keeps_a_current_member_menu(
     assert await record.menus.known() == {DEVELOPER}
     assert reply.text == (
         f"Chat {DEVELOPER} holds a role, so its menu stays: "
-        "the next start sets it again."
+        "the next bot restart sets it again."
     )
 
 
@@ -239,7 +239,7 @@ async def test_reset_menu_says_when_the_record_stays(
     settings: Config, i18n: I18n
 ) -> None:
     """The menu is gone in Telegram; a developer told plainly that the record
-    stays knows the next start will repeat the delete, harmlessly."""
+    stays knows the next bot restart will repeat the delete, harmlessly."""
     record = MenuRecord(7)
     deletes, [reply] = await _reset(
         settings, i18n, record, "/reset_menu 7", DEVELOPER, redis_down=True
@@ -248,7 +248,7 @@ async def test_reset_menu_says_when_the_record_stays(
     assert await record.menus.known() == {7}
     assert reply.text == (
         "Role menu of chat 7 removed. Redis is unavailable, so the chat stays "
-        "on record until the next start, which removes the menu again."
+        "on record until the next bot restart clears it."
     )
 
 
@@ -269,7 +269,10 @@ async def test_reset_menu_says_when_the_chat_is_out_of_reach(
         await running.feed(build_message_update("/reset_menu 7", user_id=DEVELOPER))
         [reply] = running.session.sent(SendMessage)
     assert await record.menus.known() == set()
-    assert reply.text == "Chat 7 is out of reach; nothing to remove."
+    assert reply.text == (
+        "Chat 7 not found: it never opened the bot or does not exist; "
+        "nothing to remove."
+    )
 
 
 async def test_reset_menu_records_a_chat_that_blocked_the_bot(
@@ -290,8 +293,8 @@ async def test_reset_menu_records_a_chat_that_blocked_the_bot(
         [reply] = running.session.sent(SendMessage)
     assert await record.menus.known() == {7}
     assert reply.text == (
-        "Chat 7 has blocked the bot; its menu is removed at a start after it "
-        "unblocks."
+        "Chat 7 has blocked the bot; the first bot restart after it unblocks "
+        "removes its menu."
     )
 
 
