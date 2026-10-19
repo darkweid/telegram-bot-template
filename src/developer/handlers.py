@@ -61,12 +61,15 @@ async def reset_menu(
         case MenuReset.MEMBER:
             text = (
                 f"Chat {chat_id} holds a role, so its menu stays: "
-                "the next start sets it again."
+                "the next bot restart sets it again."
             )
         case MenuReset.REMOVED:
             text = f"Role menu of chat {chat_id} removed."
         case MenuReset.GONE:
-            text = f"Chat {chat_id} is out of reach; nothing to remove."
+            text = (
+                f"Chat {chat_id} not found: it never opened the bot or does not "
+                "exist; nothing to remove."
+            )
         case MenuReset.BLOCKED_UNRECORDED:
             text = (
                 f"Chat {chat_id} has blocked the bot, and the record could not "
@@ -75,13 +78,12 @@ async def reset_menu(
         case MenuReset.BLOCKED:
             text = (
                 f"Chat {chat_id} has blocked the bot; "
-                "its menu is removed at a start after it unblocks."
+                "a bot restart after it unblocks removes its menu."
             )
         case MenuReset.RECORD_KEPT:
             text = (
                 f"Role menu of chat {chat_id} removed. Redis is unavailable, "
-                "so the chat stays on record until the next start, "
-                "which removes the menu again."
+                "so the chat stays on record until the next bot restart clears it."
             )
     await message.answer(text)
 
