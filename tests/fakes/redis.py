@@ -148,9 +148,9 @@ class InMemoryRedis:
     async def get(self, key: str | bytes) -> str | None:
         await self._check_failure()
         key_norm = _normalize_key(key)
+        self._purge_expired(key_norm)
         if key_norm in self._sets:
             raise _wrong_type()
-        self._purge_expired(key_norm)
         return self._store.get(key_norm)
 
     async def set(
@@ -269,7 +269,7 @@ class InMemoryRedis:
         count: int | None = None,
     ) -> tuple[int, list[str]]:
         await self._check_failure()
-        for key in list(self._store.keys()):
+        for key in [*self._store, *self._sets]:
             self._purge_expired(key)
 
         keys = [*self._store, *self._sets]
@@ -310,6 +310,7 @@ class InMemoryRedis:
         members -= removed
         if not members:
             self._sets.pop(key_norm, None)
+            self._expires.pop(key_norm, None)
         return len(removed)
 
     async def smembers(self, key: str | bytes) -> set[str]:

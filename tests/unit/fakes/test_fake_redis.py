@@ -89,3 +89,38 @@ async def test_a_set_keeps_its_ttl_and_expires(monkeypatch: pytest.MonkeyPatch) 
     assert await redis.pttl("members") == -2
     assert await redis.smembers("members") == set()
     assert await redis.exists("members") == 0
+
+
+async def test_an_expired_set_is_gone_for_get_and_scan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A key read after its deadline must be absent whatever command reads it
+    first; a stale set made GET refuse the type and SCAN list it."""
+    now = [100.0]
+    monkeypatch.setattr(fake_redis_module, "_now", lambda: now[0])
+    redis = InMemoryRedis()
+    await redis.sadd("members", "a")
+    await redis.expire("members", 60)
+    now[0] += 60
+    assert await redis.scan(match="members") == (0, [])
+    await redis.sadd("other", "a")
+    await redis.expire("other", 60)
+    now[0] += 60
+    assert await redis.get("other") is None
+
+
+async def test_a_set_emptied_and_refilled_has_no_ttl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Redis drops the timeout with the key once its last member goes, so a set
+    filled again must not vanish at the old deadline."""
+    now = [100.0]
+    monkeypatch.setattr(fake_redis_module, "_now", lambda: now[0])
+    redis = InMemoryRedis()
+    await redis.sadd("members", "a")
+    await redis.expire("members", 60)
+    await redis.srem("members", "a")
+    await redis.sadd("members", "b")
+    now[0] += 60
+    assert await redis.pttl("members") == -1
+    assert await redis.smembers("members") == {"b"}
