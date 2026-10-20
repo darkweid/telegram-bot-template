@@ -66,7 +66,7 @@ class InMemoryRedis:
         # generation real Redis - whose clock moves between scripts - never does.
         self._last_cache_generation = 0
         self._store: dict[str, str] = {}
-        # Sets live apart from strings; no caller gives them a TTL.
+        # Sets live apart from strings and share the TTLs in _expires.
         self._sets: dict[str, set[str]] = {}
         self._expires: dict[str, float] = {}
         self._scripts: dict[str, str] = {}
@@ -104,6 +104,7 @@ class InMemoryRedis:
             return
         if _now() >= expires_at:
             self._store.pop(key, None)
+            self._sets.pop(key, None)
             self._expires.pop(key, None)
 
     def _read(self, key: str) -> str | None:
@@ -124,17 +125,20 @@ class InMemoryRedis:
         self._expires.pop(key, None)
         return 1
 
+    def _holds(self, key: str) -> bool:
+        return key in self._store or key in self._sets
+
     def _expire(self, key: str, seconds: int) -> None:
-        if key in self._store:
+        if self._holds(key):
             self._expires[key] = _now() + int(seconds)
 
     def _expire_ms(self, key: str, milliseconds: int) -> None:
-        if key in self._store:
+        if self._holds(key):
             self._expires[key] = _now() + milliseconds / 1000
 
     def _pttl(self, key: str) -> int:
         self._purge_expired(key)
-        if key not in self._store:
+        if not self._holds(key):
             return -2
         expires_at = self._expires.get(key)
         if expires_at is None:
@@ -206,6 +210,7 @@ class InMemoryRedis:
                 self._expires.pop(key_norm, None)
                 deleted += 1
             elif self._sets.pop(key_norm, None) is not None:
+                self._expires.pop(key_norm, None)
                 deleted += 1
         return deleted
 
@@ -223,7 +228,7 @@ class InMemoryRedis:
         await self._check_failure()
         key_norm = _normalize_key(key)
         self._purge_expired(key_norm)
-        if key_norm not in self._store:
+        if not self._holds(key_norm):
             return False
         if nx and key_norm in self._expires:
             return False
@@ -244,7 +249,7 @@ class InMemoryRedis:
         await self._check_failure()
         key_norm = _normalize_key(key)
         self._purge_expired(key_norm)
-        if key_norm not in self._store:
+        if not self._holds(key_norm):
             return -2
         expires_at = self._expires.get(key_norm)
         if expires_at is None:

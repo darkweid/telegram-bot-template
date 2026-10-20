@@ -1,6 +1,7 @@
 import pytest
 import redis.exceptions as redis_exc
 
+from tests.fakes import redis as fake_redis_module
 from tests.fakes.redis import InMemoryRedis
 
 
@@ -71,3 +72,20 @@ async def test_nx_and_xx_see_a_set_key() -> None:
     assert await redis.exists("missing") == 0
     assert await redis.set("key", "value", xx=True) is True
     assert await redis.get("key") == "value"
+
+
+async def test_a_set_keeps_its_ttl_and_expires(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Code that gives a set a TTL reads it back and relies on the set going
+    away; a fake that reported the set missing would hide both."""
+    now = [100.0]
+    monkeypatch.setattr(fake_redis_module, "_now", lambda: now[0])
+    redis = InMemoryRedis()
+    await redis.sadd("members", "a")
+    assert await redis.pttl("members") == -1
+    assert await redis.expire("members", 60) is True
+    assert await redis.pttl("members") == 60_000
+    assert await redis.ttl("members") == 60
+    now[0] += 60
+    assert await redis.pttl("members") == -2
+    assert await redis.smembers("members") == set()
+    assert await redis.exists("members") == 0
