@@ -237,8 +237,35 @@ async def test_finish_sends_a_new_message_when_the_status_is_gone(
                 "Bad Request: message to edit not found",
             ),
         )
-        await status.finish("Done.")
+        answer = await status.finish("Done.")
     assert [m.text for m in session.sent(SendMessage)] == ["⏳ Working on it…", "Done."]
+    assert answer.message_id == 2
+
+
+async def test_finish_returns_the_status_it_edited(i18n: I18n) -> None:
+    """A caller that later edits or strips the answer needs its message."""
+    session = FakeTelegramSession()
+    status = await _send(session, i18n)
+    async with status:
+        answer = await status.finish("Done.")
+    assert answer.text == "Done."
+
+
+async def test_finish_of_an_unchanged_text_returns_the_status(i18n: I18n) -> None:
+    """Telegram refuses an edit to the same text; the status still holds the
+    answer."""
+    session = FakeTelegramSession()
+    status = await _send(session, i18n, text="Done.")
+    async with status:
+        session.queue(
+            EditMessageText,
+            TelegramBadRequest(
+                EditMessageText(chat_id=CHAT_ID, message_id=1, text="x"),
+                "Bad Request: message is not modified",
+            ),
+        )
+        answer = await status.finish("⏳ Done.")
+    assert answer.message_id == 1
 
 
 async def test_a_finish_telegram_refuses_leaves_the_generic_text(
