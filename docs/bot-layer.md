@@ -326,7 +326,8 @@ Inside the block the status keeps the typing indicator on and shows the
 latest update at most once a second; `update` never waits for Telegram, and
 a text overtaken before it was shown is dropped. `finish` waits out flood
 control and sends the answer as a new message when the user deleted the
-status. Leaving the block with an exception edits the status into the text
+status. It returns the message that holds the answer, for a caller that
+edits it later: the status itself, or the new message. Leaving the block with an exception edits the status into the text
 the error handler would have sent; a cancel edits it into "Interrupted.
 Please try again."; leaving without `finish` is a bug and raises
 `RuntimeError`. A `finish` whose edit Telegram refused (an answer too long,

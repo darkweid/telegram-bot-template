@@ -83,17 +83,19 @@ class ProcessingStatus:
 
     async def finish(
         self, text: str, reply_markup: InlineKeyboardMarkup | None = None
-    ) -> None:
+    ) -> Message:
         """Edit the status into the answer, with flood control retries; a
-        status the user deleted gets the answer as a new message. A second
-        finish raises RuntimeError. When the edit fails or is cancelled the
-        block's exit shows the error or "interrupted" instead."""
+        status the user deleted gets the answer as a new message. Returns the
+        message that holds the answer, whose id may differ from the status.
+        A second finish raises RuntimeError. When the edit fails or is
+        cancelled the block's exit shows the error or "interrupted" instead."""
         if self._closed:
             raise RuntimeError("the status is already finished")
         self._closed = True
         await self._stop_ticker()
-        await self._show(text, reply_markup)
+        answer = await self._show(text, reply_markup)
         self._answered = True
+        return answer
 
     async def __aenter__(self) -> Self:
         self._ticker = asyncio.create_task(self._tick())
@@ -131,15 +133,19 @@ class ProcessingStatus:
 
     async def _show(
         self, text: str, reply_markup: InlineKeyboardMarkup | None = None
-    ) -> None:
+    ) -> Message:
         try:
-            await safe_edit_text(self._message, text, reply_markup=reply_markup)
+            edited = await safe_edit_text(
+                self._message, text, reply_markup=reply_markup
+            )
         except TelegramBadRequest as error:
             if _GONE not in error.message:
                 raise
-            await self._bot.send_message(
+            return await self._bot.send_message(
                 self._message.chat.id, text, reply_markup=reply_markup
             )
+        # None: the status already showed this text, so it holds the answer.
+        return edited if isinstance(edited, Message) else self._message
 
     async def _stop_ticker(self) -> None:
         ticker, self._ticker = self._ticker, None
