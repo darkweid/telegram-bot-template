@@ -59,6 +59,9 @@ class OutboxRepository(BaseRepository[OutboxMessage]):
         another sweep's batch is left to the next run. Age is measured on the
         database clock, as in `get_batch_for_publish`.
         """
+        # A materialized CTE runs once. As an IN subquery, a nested loop plan
+        # re-runs it per outer row, each run skips the row this statement has
+        # just updated, and the limit stops bounding the batch.
         expired = (
             select(self.model.id)
             .where(
@@ -68,10 +71,12 @@ class OutboxRepository(BaseRepository[OutboxMessage]):
             .order_by(self.model.created_at)
             .limit(limit)
             .with_for_update(skip_locked=True)
+            .cte("expired")
+            .prefix_with("MATERIALIZED")
         )
         result = await session.execute(
             update(self.model)
-            .where(self.model.id.in_(expired))
+            .where(self.model.id == expired.c.id)
             .values(
                 status=OutboxMessageStatus.FAILED,
                 last_error=error[:LAST_ERROR_MAX_LENGTH],

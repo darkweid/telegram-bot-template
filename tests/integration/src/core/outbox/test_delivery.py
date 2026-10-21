@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 from redis import exceptions as redis_exceptions
 from redis.asyncio import Redis
-from sqlalchemy import delete, update
+from sqlalchemy import delete, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from taskiq import InMemoryBroker
 from taskiq.message import BrokerMessage
@@ -77,6 +77,14 @@ async def _broker(broker: InMemoryBroker, received: Received) -> InMemoryBroker:
     broker.register_task(received.task, task_name=TASK)
     await broker.startup()
     return broker
+
+
+@pytest_asyncio.fixture(loop_scope="session", autouse=True)
+async def empty_outbox(integration_engine: AsyncEngine) -> None:
+    """A sweep takes every row of the table, so a pending row another test left
+    behind would be sent, failed or logged along with this test's own."""
+    async with AsyncSession(integration_engine) as session, session.begin():
+        await session.execute(delete(OutboxMessage))
 
 
 @pytest_asyncio.fixture(loop_scope="session")
@@ -357,6 +365,25 @@ async def test_expired_rows_beyond_one_batch_are_never_sent(
         assert (
             await _row(integration_engine, message_id)
         ).status == OutboxMessageStatus.FAILED
+
+
+async def test_fail_expired_keeps_its_limit_under_a_nested_loop_plan(
+    integration_engine: AsyncEngine, committed_ids: list[UUID]
+) -> None:
+    """A nested loop re-runs a locking subquery for every outer row, and each
+    run skips the row this statement already updated and takes the next: the
+    limit stopped bounding the batch, and the planner picks that plan on table
+    statistics alone."""
+    age = timedelta(days=PUBLISHED_RETENTION_DAYS, hours=1)
+    for _ in range(3):
+        await _pending_for(integration_engine, committed_ids, age)
+    async with AsyncSession(integration_engine) as session, session.begin():
+        for setting in ("enable_hashjoin", "enable_mergejoin", "enable_material"):
+            await session.execute(text(f"SET LOCAL {setting} = off"))
+        expired = await OutboxRepository().fail_expired(
+            session, sweeper_module.RETENTION, sweeper_module.EXPIRED_ERROR, limit=1
+        )
+    assert len(expired) == 1
 
 
 async def test_purge_deletes_published_rows_past_retention_in_batches(
