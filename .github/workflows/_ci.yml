@@ -592,14 +592,16 @@ jobs:
             sleep 1
           done
           # The runner reaches the published ports through Docker, from the
-          # bridge gateway: an address outside both allow-lists. curl exits 52
-          # when the connection closes without a response, which is nginx's 444.
+          # bridge gateway: an address outside both allow-lists. nginx's 444
+          # closes the connection without a response: curl exits 52 on plain
+          # HTTP, and 56 over TLS with an OpenSSL that reports the missing
+          # close_notify as an unexpected EOF. Any answer exits 0.
           expect_dropped() {
             local status=0
             curl -sk --max-time 5 -o /dev/null \
               --resolve "${WEBHOOK_HOST}:443:127.0.0.1" --resolve "${WEBHOOK_HOST}:80:127.0.0.1" \
               "$@" || status=$?
-            if [ "$status" -ne 52 ]; then
+            if [ "$status" -ne 52 ] && [ "$status" -ne 56 ]; then
               echo "::error::$* got an answer (curl exit ${status}); nginx must drop it"
               exit 1
             fi
