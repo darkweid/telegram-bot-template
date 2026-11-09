@@ -238,7 +238,9 @@ CD is off until you turn it on. After CI passes on a push, `CD (prod)`
 server over SSH, checks out the commit CI tested, and runs
 `infra/deploy/deploy.sh` with `BUILD=0` and that run's `sha-<12>` image from
 GHCR, so the server never builds. A push of documentation only builds no
-image and deploys nothing.
+image and deploys nothing. When GitHub's answer about the CI run does not
+show its build job even after a minute of retries, the CD run fails rather
+than skip the deploy; run the workflow by hand to deploy that commit.
 
 Deploys to one environment never run in parallel (concurrency group
 `deploy-<environment>`), so two merges never migrate one database at once. A

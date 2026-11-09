@@ -145,11 +145,27 @@ def test_the_alert_never_fails_the_deploy() -> None:
 
 def test_the_build_check_names_the_job_ci_runs() -> None:
     """The deploy finds CI's image by the build job's display name. A renamed
-    job makes every CD run end green with nothing deployed."""
+    job makes every CD run fail with nothing deployed."""
     build_name = _load("_ci.yml")["jobs"]["build-and-push"]["name"]
     script = _step("Check that CI built the image", _check_job())["run"]
 
     assert f'endswith("{build_name}")' in script
+
+
+def test_a_build_job_missing_from_the_answer_fails_the_check() -> None:
+    """Right after CI finishes, the jobs API can answer without the build job.
+    Read as "nothing built", that ended a deploy green with the server left on
+    the previous image; only a skipped build may skip the deploy."""
+    script = _step("Check that CI built the image", _check_job())["run"]
+    skipped = script.split("skipped)")[1].split(";;")[0]
+    fallback = script.split("*)")[1]
+
+    assert "for try in" in script
+    assert "sleep" in script
+    assert '"image=false"' in skipped
+    assert "::error::" in fallback
+    assert "exit 1" in fallback
+    assert "image=false" not in fallback
 
 
 def test_the_deploy_computes_the_image_the_way_ci_pushes_it() -> None:
