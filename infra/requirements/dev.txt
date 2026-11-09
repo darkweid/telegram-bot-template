@@ -87,7 +87,7 @@ docstring-parser==0.18.0
     # via anthropic
 email-validator==2.3.0
     # via -r base.in
-filelock==4.1.1
+filelock==4.2.9
     # via
     #   python-discovery
     #   virtualenv
