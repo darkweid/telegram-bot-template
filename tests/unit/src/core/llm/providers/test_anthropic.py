@@ -116,7 +116,7 @@ async def test_complete_sends_the_conversation_and_prices_the_usage(
 
     [sent] = server.requests
     assert sent.url == "https://api.anthropic.com/v1/messages"
-    assert sent.headers["x-api-key"] == "sk-ant-not-real"
+    assert sent.headers["authorization"] == "Bearer sk-ant-not-real"
     body = server.bodies()[0]
     assert body["model"] == MODEL
     assert body["max_tokens"] == 1024

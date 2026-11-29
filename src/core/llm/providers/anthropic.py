@@ -17,6 +17,7 @@ from anthropic import (
     transform_schema,
 )
 from anthropic.types import (
+    AssistantMessageParam,
     Base64ImageSourceParam,
     CacheControlEphemeralParam,
     ContentBlock as AnthropicContentBlock,
@@ -39,6 +40,7 @@ from anthropic.types import (
     ToolUnionParam,
     ToolUseBlock as AnthropicToolUseBlock,
     ToolUseBlockParam,
+    UserMessageParam,
     WebSearchTool20260209Param,
     WebSearchToolResultBlock as AnthropicWebSearchToolResultBlock,
 )
@@ -477,9 +479,7 @@ def _messages(request: LLMRequest) -> list[MessageParam]:
             # An answer with no blocks is an empty string turn, and the API
             # refuses an empty assistant message that is not the last.
             if message.content or message.role == "user":
-                rendered.append(
-                    MessageParam(role=message.role, content=message.content)
-                )
+                rendered.append(_message(message.role, message.content))
             continue
         items = message.content
         if message.role == "user":
@@ -494,8 +494,18 @@ def _messages(request: LLMRequest) -> list[MessageParam]:
         # A turn of the other provider's reasoning or of empty text alone is
         # left with nothing, and the API refuses an empty one.
         if blocks:
-            rendered.append(MessageParam(role=message.role, content=blocks))
+            rendered.append(_message(message.role, blocks))
     return rendered
+
+
+def _message(
+    role: Literal["user", "assistant"], content: str | list[ContentBlockParam]
+) -> MessageParam:
+    # MessageParam is a union of one TypedDict per role, so the turn is built
+    # from the role's own type.
+    if role == "user":
+        return UserMessageParam(role="user", content=content)
+    return AssistantMessageParam(role="assistant", content=content)
 
 
 def _block(block: ContentBlock) -> ContentBlockParam | None:
