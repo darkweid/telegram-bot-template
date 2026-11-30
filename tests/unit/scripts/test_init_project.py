@@ -263,6 +263,14 @@ def test_the_script_runs_on_python_3_9() -> None:
         if isinstance(node, ast.ImportFrom) and node.module
     }
     assert imported <= sys.stdlib_module_names | {"__future__"}
+    # `str | None` in a signature raises TypeError on 3.9 unless annotations
+    # stay strings; the parse above accepts it either way.
+    assert any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == "__future__"
+        and any(alias.name == "annotations" for alias in node.names)
+        for node in tree.body
+    )
 
 
 def test_the_rename_changes_only_the_project_constants_in_python(copy: Path) -> None:

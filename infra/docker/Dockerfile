@@ -1,5 +1,5 @@
 # --- Build stage ---
-FROM python:3.13-slim-bookworm AS builder
+FROM python:3.14-slim-trixie AS builder
 
 WORKDIR /app
 
@@ -17,7 +17,7 @@ COPY locales ./locales
 RUN /install/bin/pybabel compile -d locales -D messages --statistics
 
 # --- Final stage ---
-FROM python:3.13-slim-bookworm
+FROM python:3.14-slim-trixie
 
 WORKDIR /app
 
@@ -25,7 +25,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONUSERBASE=/install \
     PATH="/install/bin:$PATH" \
-    PYTHONPATH="/install/lib/python3.13/site-packages"
+    PYTHONPATH="/install/lib/python3.14/site-packages"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \

@@ -1,7 +1,7 @@
 # The CI integration job runs a stock postgres service pinned to the same tag
 # (.github/workflows/_ci.yml) - bump the two together, or CI tests one major
 # version while every compose stack runs another.
-FROM postgres:18-bookworm
+FROM postgres:18-trixie
 
 # The server reads this file at every start (the CMD below), not only at initdb,
 # so a changed setting reaches an existing database with the next image build and

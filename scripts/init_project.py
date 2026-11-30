@@ -64,10 +64,10 @@ A Telegram bot on aiogram 3, started from
 
 ## Run it
 
-You need Docker with Compose v2 and Python 3.13 for the tooling.
+You need Docker with Compose v2 and Python 3.14 for the tooling.
 
 ```bash
-python3.13 -m venv .venv && source .venv/bin/activate
+python3.14 -m venv .venv && source .venv/bin/activate
 pip install -r infra/requirements/dev.txt
 make run-dev                  # put the token from @BotFather into BOT_TOKEN in .env first
 make logs s=bot

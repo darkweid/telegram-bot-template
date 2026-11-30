@@ -3,7 +3,7 @@
 [![CI](https://github.com/darkweid/telegram-bot-template/actions/workflows/prod_ci.yml/badge.svg?branch=main)](https://github.com/darkweid/telegram-bot-template/actions/workflows/prod_ci.yml)
 [![Coverage](https://coveralls.io/repos/github/darkweid/telegram-bot-template/badge.svg?branch=main)](https://coveralls.io/github/darkweid/telegram-bot-template?branch=main)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Python 3.13](https://img.shields.io/badge/python-3.13-blue.svg)
+![Python 3.14](https://img.shields.io/badge/python-3.14-blue.svg)
 ![aiogram 3](https://img.shields.io/badge/aiogram-3-blue.svg)
 
 A template for Telegram bots on aiogram 3. One codebase runs in polling or
@@ -114,14 +114,14 @@ the scopes and the import contracts are in
 
 ## Quick start (polling)
 
-You need Docker with Compose v2, Python 3.13 for the tooling, and a bot token
+You need Docker with Compose v2, Python 3.14 for the tooling, and a bot token
 from [@BotFather](https://t.me/BotFather).
 
 ```bash
 # "Use this template" on GitHub, then:
 git clone https://github.com/<you>/my-bot.git && cd my-bot
 make init-project NAME=my-bot        # renames the project, writes .env with generated secrets
-python3.13 -m venv .venv && source .venv/bin/activate
+python3.14 -m venv .venv && source .venv/bin/activate
 pip install -r infra/requirements/dev.txt
 # put the token from @BotFather into BOT_TOKEN in .env
 make run-dev                         # compiles catalogs, migrates, starts with autoreload
