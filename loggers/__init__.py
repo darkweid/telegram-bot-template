@@ -5,6 +5,7 @@ import os
 import sys
 from typing import Any, TextIO
 
+from src.core.errors.scrubbed import reportable
 from src.core.update_context import get_update_context
 
 _LOG_FORMAT = (
@@ -31,6 +32,8 @@ ARGUMENT_LOGGING_LOGGERS = (
     "aioboto3",
     "s3transfer",
 )
+# The taskiq loggers that log a received message's data at WARNING and up.
+TASKIQ_SCRUBBED_LOGGERS = ("taskiq.receiver.receiver", "taskiq.receiver.params_parser")
 
 # Structured JSON logs for log aggregators that parse stdout (e.g. a
 # container platform shipping to a log index); text formats stay the default
@@ -83,6 +86,35 @@ class JsonLogFormatter(logging.Formatter):
         return json.dumps(payload, default=str)
 
 
+def _scrubbed_argument(argument: object) -> object:
+    if isinstance(argument, BaseException):
+        return reportable(argument)
+    # A whole broker message as it arrived, task arguments included.
+    if isinstance(argument, (bytes, bytearray, memoryview)):
+        return f"<{len(argument)} bytes>"
+    return argument
+
+
+class TaskiqRecordScrubber(logging.Filter):
+    """Keeps task arguments out of what taskiq's receiver logs at WARNING: a
+    message it cannot parse is logged as its raw bytes, and both that line and
+    an argument that fails its annotation carry pydantic's error, which quotes
+    the input it rejected. Task errors are scrubbed before they leave the task
+    (`src/core/tasks/registry.py`)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.exc_info and record.exc_info[1] is not None:
+            error = reportable(record.exc_info[1])
+            record.exc_info = (type(error), error, error.__traceback__)
+        if isinstance(record.args, dict):
+            record.args = {
+                key: _scrubbed_argument(value) for key, value in record.args.items()
+            }
+        elif record.args:
+            record.args = tuple(_scrubbed_argument(item) for item in record.args)
+        return True
+
+
 def _build_formatter(fmt: str) -> logging.Formatter:
     if LOG_JSON:
         return JsonLogFormatter()
@@ -122,6 +154,11 @@ def setup_logging() -> None:
     # LOG_LEVEL=DEBUG they would reach stdout.
     for name in ARGUMENT_LOGGING_LOGGERS:
         logging.getLogger(name).setLevel(max(log_level, logging.INFO))
+    # A logger's filters see only the records created on it, not its children's.
+    for name in TASKIQ_SCRUBBED_LOGGERS:
+        taskiq_logger = logging.getLogger(name)
+        if not any(isinstance(f, TaskiqRecordScrubber) for f in taskiq_logger.filters):
+            taskiq_logger.addFilter(TaskiqRecordScrubber())
     # aiogram's per-update INFO line; the update line of UpdateLogMiddleware
     # replaces it at DEBUG, and production on INFO writes no line per update.
     logging.getLogger("aiogram.event").setLevel(max(log_level, logging.WARNING))
