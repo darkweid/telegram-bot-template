@@ -66,7 +66,9 @@ are marked failed. The fields:
 Without `at_most_once` a task runs at least once: a worker that stops midway
 leaves the delivery to another worker, which reclaims it after ten minutes.
 Every task is wrapped so its error leaves it already scrubbed of user input,
-before taskiq logs it.
+before taskiq logs it. A message the worker cannot parse, and an argument that
+does not match its annotation, are logged without the data: the raw message as
+its length, pydantic's error as the fields and error types it names.
 
 A task runs outside any update, so no locale is active. A task that sends text
 translates it in the recipient's language: `RunBroadcastUseCase`

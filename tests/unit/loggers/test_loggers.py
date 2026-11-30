@@ -1,11 +1,15 @@
+from collections.abc import Iterator
 import json
 import logging
 import sys
 
 import pytest
+from taskiq import InMemoryBroker
+from taskiq.receiver import Receiver
 
 import loggers
 from src.core.update_context import UpdateContext, bind_update_context
+from tests.helpers.logs import captured_logs
 
 
 @pytest.fixture(autouse=True)
@@ -259,3 +263,120 @@ def test_aiogram_update_lines_stay_out_below_warning(
         event_logger.setLevel(saved_event_level)
         for name, saved in saved_levels.items():
             logging.getLogger(name).setLevel(saved)
+
+
+@pytest.fixture
+def scrubbed_taskiq_logs() -> Iterator[None]:
+    """setup_logging as a worker runs it, twice, with every logger it touches
+    restored afterwards."""
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
+    saved_filters = {
+        name: logging.getLogger(name).filters[:]
+        for name in loggers.TASKIQ_SCRUBBED_LOGGERS
+    }
+    saved_levels = {
+        name: logging.getLogger(name).level
+        for name in (*loggers.ARGUMENT_LOGGING_LOGGERS, "aiogram.event")
+    }
+    try:
+        loggers.setup_logging()
+        loggers.setup_logging()
+        yield
+    finally:
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
+        for name, filters in saved_filters.items():
+            logging.getLogger(name).filters[:] = filters
+        for name, level in saved_levels.items():
+            logging.getLogger(name).setLevel(level)
+
+
+def _rendered(records: list[logging.LogRecord]) -> str:
+    # WARNING and up: the DEBUG lines that print arguments stay below the INFO
+    # floor of ARGUMENT_LOGGING_LOGGERS. The traceback too: a handler prints
+    # the exception's text under the line.
+    formatter = logging.Formatter()
+    return "\n".join(
+        formatter.format(record)
+        for record in records
+        if record.levelno >= logging.WARNING
+    )
+
+
+def _message(**fields: object) -> bytes:
+    return json.dumps(
+        {"task_id": "1", "task_name": "x", "labels": {}, "args": [], "kwargs": {}}
+        | fields
+    ).encode()
+
+
+def test_setup_logging_adds_one_scrubber_per_taskiq_logger(
+    scrubbed_taskiq_logs: None,
+) -> None:
+    for name in loggers.TASKIQ_SCRUBBED_LOGGERS:
+        filters = logging.getLogger(name).filters
+        assert sum(isinstance(f, loggers.TaskiqRecordScrubber) for f in filters) == 1
+
+
+def test_the_scrubber_also_reads_arguments_passed_as_a_mapping() -> None:
+    """The logging API takes its arguments as a tuple or as one mapping, and a
+    taskiq release may switch a call to the other form."""
+    record = logging.LogRecord(
+        "taskiq.receiver.receiver",
+        logging.WARNING,
+        __file__,
+        1,
+        "Cannot parse message: %(message)s",
+        ({"message": b"my diary entry"},),
+        None,
+    )
+    loggers.TaskiqRecordScrubber().filter(record)
+    assert record.getMessage() == "Cannot parse message: <14 bytes>"
+
+
+@pytest.mark.parametrize(
+    ("message", "line_start"),
+    [
+        (b'{"args": ["my diary entry"]', "Cannot parse message: <27 bytes>."),
+        (
+            _message(args={"note": "my diary entry"}),
+            "Cannot parse message: <",
+        ),
+    ],
+    ids=["broken-json", "invalid-field"],
+)
+async def test_a_message_taskiq_cannot_parse_is_logged_without_its_data(
+    scrubbed_taskiq_logs: None, message: bytes, line_start: str
+) -> None:
+    """taskiq logs a message it cannot parse at WARNING as the bytes it took
+    off the broker and with pydantic's error, which quotes the rejected field;
+    task arguments are user data."""
+    receiver = Receiver(broker=InMemoryBroker(), run_startup=False)
+    with captured_logs("taskiq.receiver.receiver") as records:
+        await receiver.callback(message)
+
+    assert records[0].getMessage().startswith(line_start)
+    assert "my diary entry" not in _rendered(records)
+
+
+async def test_an_argument_that_fails_its_annotation_is_logged_without_its_value(
+    scrubbed_taskiq_logs: None,
+) -> None:
+    """taskiq parses each argument by the task's annotation and logs a failure
+    at WARNING with pydantic's error, which quotes the value."""
+    broker = InMemoryBroker()
+    broker.register_task(_takes_a_number, task_name="takes_a_number")
+    receiver = Receiver(broker=broker, run_startup=False)
+    with captured_logs("taskiq.receiver.params_parser") as records:
+        await receiver.callback(
+            _message(task_name="takes_a_number", args=["my diary entry"])
+        )
+
+    rendered = _rendered(records)
+    assert "Can't parse argument 0 for task takes_a_number" in rendered
+    assert "my diary entry" not in rendered
+
+
+async def _takes_a_number(value: int) -> None:
+    pass
