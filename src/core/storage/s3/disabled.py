@@ -1,7 +1,5 @@
 """The S3 client of a bot that stores no files."""
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterator
 from typing import BinaryIO
 

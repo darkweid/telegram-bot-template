@@ -1,7 +1,5 @@
 """What the rest of the bot may ask of file storage."""
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime
