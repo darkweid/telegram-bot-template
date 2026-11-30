@@ -30,7 +30,7 @@ REQ_DIR = infra/requirements
 REQ_NAMES = base dev prod security ansible
 REQ_DEV_TXT = $(REQ_DIR)/dev.txt
 REQ_PROD_TXT = $(REQ_DIR)/prod.txt
-REQ_COMPILE_IMAGE ?= python:3.13-slim-bookworm
+REQ_COMPILE_IMAGE ?= python:3.14-slim-trixie
 REQ_COMPILE_PLATFORM ?= linux/amd64
 REQ_COMPILE_FLAGS ?=
 

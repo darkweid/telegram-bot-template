@@ -5,8 +5,6 @@ stay at the top of their block. The script always exits 0, even when it rewrote
 a file: pre-commit reports the modified file on its own.
 """
 
-from __future__ import annotations
-
 import argparse
 from pathlib import Path
 import re

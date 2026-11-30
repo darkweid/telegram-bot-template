@@ -27,9 +27,9 @@ FAKE_GETENT = '#!/bin/sh\ncase " $KNOWN_HOSTS " in *" $2 "*) exit 0 ;; esac\nexi
 class Directive:
     name: str
     args: list[str]
-    block: list["Directive"] | None = None
+    block: list[Directive] | None = None
 
-    def children(self, name: str) -> list["Directive"]:
+    def children(self, name: str) -> list[Directive]:
         return [child for child in self.block or [] if child.name == name]
 
 

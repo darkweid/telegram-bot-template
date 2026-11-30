@@ -6,8 +6,6 @@ script blanks the personal header fields, drops the placeholder comment lines
 and leaves exactly one newline at the end. Running it twice changes nothing.
 """
 
-from __future__ import annotations
-
 import argparse
 from pathlib import Path
 

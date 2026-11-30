@@ -35,7 +35,7 @@ READ_CHUNK_BYTES = 64 * 1024
 # factory runs per call instead of once per process.
 OPEN_CLIENTS_WARNING = 50
 
-_open_clients: set["HttpClient"] = set()
+_open_clients: set[HttpClient] = set()
 
 
 async def close_http_clients() -> None:

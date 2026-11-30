@@ -1,11 +1,14 @@
 default_language_version:
-  python: python3.13
+  python: python3.14
 repos:
   - repo: https://github.com/asottile/pyupgrade
     rev: v3.21.2
     hooks:
       - id: pyupgrade
-        args: [ "--py313-plus" ]
+        args: [ "--py314-plus" ]
+        # Runs on the system python3 before any virtualenv exists (3.9 on macOS):
+        # it needs `from __future__ import annotations`, which --py314-plus drops.
+        exclude: ^scripts/init_project\.py$
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
