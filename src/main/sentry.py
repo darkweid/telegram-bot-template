@@ -82,13 +82,19 @@ def init_sentry(config: Config) -> bool:
         dsn=config.sentry.SENTRY_DSN,
         environment=config.sentry.SENTRY_ENV,
         release=config.app.VERSION,
-        # Frame locals and payloads carry what users typed; the default scrubber
-        # only matches exact key names at the top level, and send_default_pii
-        # covers neither.
-        include_local_variables=False,
+        # Frame locals, HTTP bodies, LLM prompts and replies and query values
+        # carry what users typed, and the SDK collects all of them by default;
+        # its scrubber matches key names only.
+        data_collection={
+            "user_info": False,
+            "stack_frame_variables": False,
+            "http_bodies": [],
+            "gen_ai": {"inputs": False, "outputs": False},
+            "database_query_data": False,
+        },
         max_request_body_size="never",
         before_send=scrub_event,
-        before_send_transaction=scrub_event,
+        before_send_span=scrub_event,
         before_breadcrumb=scrub_breadcrumb,
         integrations=[
             LoggingIntegration(
