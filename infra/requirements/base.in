@@ -1,18 +1,18 @@
 aioboto3>=15.5
-aiogram>=3.31
+aiogram>=3.34.0
 aiohttp>=3.14.3  # security: CVE-2026-34993/47265/50269/54273-54280, PYSEC-2026-237
 aiosmtplib>=5.1.1  # security: PYSEC-2026-2338
 alembic
 alembic-postgresql-enum
-anthropic>=2.6.0
+anthropic>=2.14.0
 asyncpg
 babel
 dishka>=1.10
 email-validator
-httpx2>=2.16.0
+httpx2>=2.16.2
 jinja2
 mako>=1.4.1
-openai>=3.46.0
+openai>=3.60.0
 pydantic
 pydantic-settings
 redis

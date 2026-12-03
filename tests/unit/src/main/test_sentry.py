@@ -109,17 +109,22 @@ def test_init_sentry_initializes_once(
 def test_init_sentry_sends_no_frame_locals_or_payloads(
     monkeypatch: pytest.MonkeyPatch, settings: Config
 ) -> None:
-    """Locals and payloads of a failing handler hold what users typed and the
-    key-name scrubber misses it; send_default_pii=False does not drop them."""
+    """Locals, payloads, prompts and query values hold what users typed and
+    the key-name scrubber misses it; sentry-sdk 3 collects them by default."""
     init_mock = MagicMock()
     monkeypatch.setattr(sentry_module.sentry_sdk, "init", init_mock)
 
     sentry_module.init_sentry(_enabled(settings))
 
     kwargs = init_mock.call_args.kwargs
-    assert kwargs["include_local_variables"] is False
+    assert kwargs["data_collection"] == {
+        "user_info": False,
+        "stack_frame_variables": False,
+        "http_bodies": [],
+        "gen_ai": {"inputs": False, "outputs": False},
+        "database_query_data": False,
+    }
     assert kwargs["max_request_body_size"] == "never"
-    assert kwargs.get("send_default_pii", False) is False
 
 
 def test_sentry_gets_the_asyncio_integration(
@@ -174,9 +179,8 @@ def test_breadcrumb_hook_scrubs_the_token(
     assert scrubbed["data"]["status_code"] == 200
 
 
-@pytest.mark.parametrize("hook", ["before_send", "before_send_transaction"])
-def test_event_hooks_scrub_urls_messages_and_spans(
-    monkeypatch: pytest.MonkeyPatch, settings: Config, hook: str
+def test_event_hook_scrubs_urls_messages_and_spans(
+    monkeypatch: pytest.MonkeyPatch, settings: Config
 ) -> None:
     kwargs = _init_kwargs(monkeypatch, settings)
     event = {
@@ -186,10 +190,24 @@ def test_event_hooks_scrub_urls_messages_and_spans(
         "spans": [{"description": f"GET {TOKEN_URL}", "data": {"url": TOKEN_URL}}],
     }
 
-    scrubbed = kwargs[hook](event, {})
+    scrubbed = kwargs["before_send"](event, {})
 
     assert TOKEN not in str(scrubbed)
     assert "/bot[Filtered]/getMe" in scrubbed["request"]["url"]
+
+
+def test_span_hook_scrubs_the_name_and_attributes(
+    monkeypatch: pytest.MonkeyPatch, settings: Config
+) -> None:
+    """sentry-sdk 3 sends spans one by one; the SDK keeps only the name and
+    attributes this hook returns."""
+    kwargs = _init_kwargs(monkeypatch, settings)
+    span = {"name": f"GET {TOKEN_URL}", "attributes": {"url.full": TOKEN_URL}}
+
+    scrubbed = kwargs["before_send_span"](span, {})
+
+    assert TOKEN not in str(scrubbed)
+    assert scrubbed["attributes"]["url.full"].endswith("/bot[Filtered]/getMe")
 
 
 @pytest.mark.parametrize(
@@ -232,6 +250,9 @@ def test_real_client_drops_the_aiohttp_integration_and_scrubs_the_token(
     try:
         assert sentry_module.init_sentry(config) is True
         assert "aiohttp" not in sentry_module.sentry_sdk.get_client().integrations
+        collection = sentry_module.sentry_sdk.get_client().options["data_collection"]
+        assert collection["stack_frame_variables"] is False
+        assert collection["gen_ai"] == {"inputs": False, "outputs": False}
 
         sentry_module.sentry_sdk.capture_message(f"failed: {TOKEN_URL}")
         sentry_module.sentry_sdk.flush()
