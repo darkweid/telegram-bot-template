@@ -2,7 +2,7 @@ default_language_version:
   python: python3.14
 repos:
   - repo: https://github.com/asottile/pyupgrade
-    rev: v3.21.2
+    rev: v3.22.0
     hooks:
       - id: pyupgrade
         args: [ "--py314-plus" ]
@@ -59,7 +59,7 @@ repos:
         always_run: true
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.10
+    rev: v0.17.6
     hooks:
       - id: ruff
         args:
